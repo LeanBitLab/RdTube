@@ -912,6 +912,34 @@ fun AboutPage(
                     }
                 }
 
+                // Social Grid Row 3: Discord
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/StrXS7PZqm"))
+                                context.startActivity(intent)
+                            },
+                        shape = RoundedCornerShape(12.dp),
+                        color = SettingsSubCardBg
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Default.Headset, contentDescription = null, tint = Color(0xFF5865F2), modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Discord", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+
                 HorizontalDivider(color = SettingsDividerColor, modifier = Modifier.padding(vertical = 4.dp))
 
                 // Project & Code Links
