@@ -24,11 +24,11 @@ Built with Media3 ExoPlayer and Jetpack Compose. OLED pitch black, feed prefetch
 
 <table>
   <tr>
-    <td><img src="docs/images/R1.png" width="160" alt="Explore Feed"/></td>
-    <td><img src="docs/images/R2.png" width="160" alt="Video Player"/></td>
-    <td><img src="docs/images/R3.png" width="160" alt="Search & Subscriptions"/></td>
-    <td><img src="docs/images/R4.png" width="160" alt="About & Settings"/></td>
-    <td><img src="docs/images/R5.png" width="160" alt="Features & Menu"/></td>
+    <td><img src="docs/images/R1.png" width="160" alt="Subreddit feed"/></td>
+    <td><img src="docs/images/R2.png" width="160" alt="Video player"/></td>
+    <td><img src="docs/images/R3.png" width="160" alt="Watch history"/></td>
+    <td><img src="docs/images/R4.png" width="160" alt="Feed sorting"/></td>
+    <td><img src="docs/images/R5.png" width="160" alt="About and socials"/></td>
   </tr>
 </table>
 
