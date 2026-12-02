@@ -23,11 +23,11 @@ Built with Media3 ExoPlayer and Jetpack Compose. OLED pitch black, feed prefetch
 </div>
 
 <p align="center">
-  <img src="docs/images/R1.png" width="19%" alt="Subreddit feed"/>
-  <img src="docs/images/R2.png" width="19%" alt="Video player"/>
-  <img src="docs/images/R3.png" width="19%" alt="Watch history"/>
-  <img src="docs/images/R4.png" width="19%" alt="Feed sorting"/>
-  <img src="docs/images/R5.png" width="19%" alt="About and socials"/>
+  <img src="docs/images/R1.png" width="18%" alt="Subreddit feed"/>
+  <img src="docs/images/R2.png" width="18%" alt="Video player"/>
+  <img src="docs/images/R3.png" width="18%" alt="Watch history"/>
+  <img src="docs/images/R4.png" width="18%" alt="Feed sorting"/>
+  <img src="docs/images/R5.png" width="18%" alt="About and socials"/>
 </p>
 
 ## Why RdTube
