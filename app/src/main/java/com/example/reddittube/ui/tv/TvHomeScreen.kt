@@ -1,0 +1,291 @@
+package com.lean.reddittube.ui.tv
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sort
+import androidx.compose.material.icons.filled.Subscriptions
+import androidx.compose.material.icons.filled.VideoLibrary
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lean.reddittube.data.RedditPost
+import com.lean.reddittube.theme.SurfaceBar
+import com.lean.reddittube.theme.SurfaceRaised
+import com.lean.reddittube.theme.TextMuted
+import com.lean.reddittube.theme.TextPrimary
+import com.lean.reddittube.theme.TextSecondary
+import com.lean.reddittube.ui.main.AboutPage
+import com.lean.reddittube.ui.main.LibraryPage
+import com.lean.reddittube.ui.main.MainScreenUiState
+import com.lean.reddittube.ui.main.MainScreenViewModel
+import com.lean.reddittube.ui.main.SearchPage
+import com.lean.reddittube.ui.main.components.CommentsBottomSheet
+import com.lean.reddittube.ui.main.components.MinimalButton
+import com.lean.reddittube.ui.main.components.SortBottomSheet
+import com.lean.reddittube.ui.main.components.ThumbnailImage
+import com.lean.reddittube.utils.formatDuration
+import com.lean.reddittube.utils.formatScore
+
+private enum class TvTab(val label: String, val icon: ImageVector) {
+    EXPLORE("Explore", Icons.Filled.Explore),
+    SUBSCRIBED("Subs", Icons.Filled.Subscriptions),
+    SEARCH("Search", Icons.Filled.Search),
+    LIBRARY("Library", Icons.Filled.VideoLibrary),
+    ABOUT("About", Icons.Filled.Info)
+}
+
+/**
+ * Android TV home: a left navigation rail and a content area, all reachable with the D-pad.
+ * Reuses the phone's view model, search, library and about pages; only the feeds get a TV grid.
+ */
+@Composable
+fun TvHomeScreen(
+    viewModel: MainScreenViewModel,
+    onItemClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val exploreState by viewModel.exploreState.collectAsStateWithLifecycle()
+    val subscribedState by viewModel.subscribedState.collectAsStateWithLifecycle()
+    val subscribed by viewModel.subscribedSubreddits.collectAsStateWithLifecycle()
+    val likedIds by viewModel.likedIdsFlow.collectAsStateWithLifecycle()
+
+    var page by rememberSaveable { mutableIntStateOf(0) }
+    var showSort by remember { mutableStateOf(false) }
+    var commentPost by remember { mutableStateOf<RedditPost?>(null) }
+
+    LaunchedEffect(Unit) {
+        if (exploreState is MainScreenUiState.Loading) viewModel.refreshExplore()
+        if (subscribed.isNotEmpty() && subscribedState is MainScreenUiState.Loading) {
+            viewModel.refreshSubscribed(subscribed.sorted().joinToString("+"))
+        }
+    }
+
+    val customExplore = viewModel.exploreQuery != MainScreenViewModel.DEFAULT_EXPLORE_FEED
+    // Back leaves a subreddit feed or any other tab first; only then does it exit the app
+    BackHandler(enabled = page != 0 || customExplore) {
+        if (page != 0) page = 0 else viewModel.refreshExplore(MainScreenViewModel.DEFAULT_EXPLORE_FEED)
+    }
+
+    val openPlayer: (List<RedditPost>, Int, String) -> Unit = { list, index, feed ->
+        viewModel.openPlayer(list, index, feed)
+        onItemClick()
+    }
+
+    Row(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        Column(
+            modifier = Modifier.fillMaxHeight().width(104.dp).background(SurfaceBar).padding(vertical = 16.dp, horizontal = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            TvTab.entries.forEach { tab ->
+                TvRailItem(tab, selected = page == tab.ordinal, onSelect = { page = tab.ordinal })
+            }
+        }
+
+        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+            when (TvTab.entries[page]) {
+                TvTab.EXPLORE -> TvFeedGrid(
+                    title = if (customExplore) "r/${viewModel.exploreQuery}" else "Explore",
+                    state = exploreState,
+                    onClick = { list, i -> openPlayer(list, i, "explore") },
+                    onHide = viewModel::hidePost,
+                    onLoadMore = { viewModel.loadMore(true) },
+                    onRefresh = { viewModel.refreshExplore(forceRefresh = true) },
+                    onSort = { showSort = true }
+                )
+                TvTab.SUBSCRIBED -> TvFeedGrid(
+                    title = "Subscriptions",
+                    state = subscribedState,
+                    onClick = { list, i -> openPlayer(list, i, "subscribed") },
+                    onHide = viewModel::hidePost,
+                    onLoadMore = { viewModel.loadMore(false) },
+                    onRefresh = { viewModel.refreshSubscribed(subscribed.sorted().joinToString("+"), forceRefresh = true) },
+                    onSort = { showSort = true }
+                )
+                TvTab.SEARCH -> SearchPage(
+                    currentSubreddit = if (customExplore) viewModel.exploreQuery else null,
+                    currentSubscribed = subscribed,
+                    onSubscribeToggle = viewModel::toggleSubscription,
+                    onSubredditSelect = { sub -> viewModel.refreshExplore(sub); page = TvTab.EXPLORE.ordinal },
+                    searchResults = viewModel.searchResults.collectAsStateWithLifecycle().value,
+                    onSearchQuery = { query, immediate -> viewModel.searchSubreddits(query, immediate) },
+                    onLoadMoreSubreddits = { viewModel.loadMoreSubreddits() },
+                    isSubredditSearching = viewModel.isSubredditSearching.collectAsStateWithLifecycle().value,
+                    isSubredditSearchingMore = viewModel.isSubredditSearchingMore.collectAsStateWithLifecycle().value,
+                    videoSearchResults = viewModel.videoSearchResults.collectAsStateWithLifecycle().value,
+                    isVideoSearching = viewModel.isVideoSearching.collectAsStateWithLifecycle().value,
+                    onLoadMoreVideos = { viewModel.loadMoreVideos() },
+                    isVideoSearchingMore = viewModel.isVideoSearchingMore.collectAsStateWithLifecycle().value,
+                    onVideoSearchQuery = { query, sort, immediate, sub ->
+                        viewModel.searchVideos(query, sort = sort, immediate = immediate, subreddit = sub)
+                    },
+                    onVideoClick = { list, i -> openPlayer(list, i, "search") },
+                    likedIds = likedIds,
+                    onLike = viewModel::toggleLike,
+                    onCommentClick = { commentPost = it },
+                    modifier = Modifier.fillMaxSize()
+                )
+                TvTab.LIBRARY -> LibraryPage(
+                    viewModel = viewModel,
+                    onItemClick = { list, i -> openPlayer(list, i, "other") },
+                    onSubredditClick = { sub -> viewModel.refreshExplore(sub); page = TvTab.EXPLORE.ordinal },
+                    onCommentClick = { commentPost = it }
+                )
+                TvTab.ABOUT -> AboutPage(modifier = Modifier.fillMaxSize())
+            }
+        }
+    }
+
+    if (showSort) {
+        SortBottomSheet(
+            currentSort = viewModel.currentSort,
+            onSortSelected = { viewModel.setSort(it) },
+            onDismiss = { showSort = false }
+        )
+    }
+    commentPost?.let { CommentsBottomSheet(post = it, viewModel = viewModel, onDismiss = { commentPost = null }) }
+}
+
+@Composable
+private fun TvRailItem(tab: TvTab, selected: Boolean, onSelect: () -> Unit) {
+    Column(
+        modifier = Modifier
+            // Moving the focus onto a rail item opens its page, like a TV launcher
+            .onFocusChanged { if (it.isFocused) onSelect() }
+            .clip(RoundedCornerShape(16.dp))
+            .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+            .combinedClickable(onClick = onSelect)
+            .padding(vertical = 10.dp, horizontal = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(tab.icon, contentDescription = null, tint = if (selected) Color.White else TextSecondary, modifier = Modifier.size(28.dp))
+        Text(tab.label, color = if (selected) Color.White else TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun TvFeedGrid(
+    title: String,
+    state: MainScreenUiState,
+    onClick: (List<RedditPost>, Int) -> Unit,
+    onHide: (RedditPost) -> Unit,
+    onLoadMore: () -> Unit,
+    onRefresh: () -> Unit,
+    onSort: () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 20.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            MinimalButton(onClick = onSort, label = "Sort") { Icon(Icons.Filled.Sort, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+            Spacer(Modifier.width(12.dp))
+            MinimalButton(onClick = onRefresh, label = "Refresh") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+        }
+        Spacer(Modifier.size(16.dp))
+        when (state) {
+            is MainScreenUiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+            is MainScreenUiState.Error -> Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+                Text(state.throwable.message ?: "Something went wrong", color = TextSecondary, fontSize = 16.sp)
+                Spacer(Modifier.size(16.dp))
+                MinimalButton(onClick = onRefresh, label = "Retry") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+            }
+            is MainScreenUiState.Success -> {
+                val gridState = rememberLazyGridState()
+                val nearEnd by remember {
+                    derivedStateOf {
+                        val total = gridState.layoutInfo.totalItemsCount
+                        val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        total > 0 && last >= total - 6
+                    }
+                }
+                LaunchedEffect(nearEnd, state.data.size) { if (nearEnd) onLoadMore() }
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Adaptive(280.dp),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    items(state.data, key = { it.id }) { post ->
+                        TvVideoCard(post, onClick = { onClick(state.data, state.data.indexOf(post)) }, onHide = { onHide(post) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "TvCardScale")
+    Column(
+        modifier = Modifier
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .onFocusChanged { focused = it.isFocused }
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceRaised)
+            // Long-pressing OK hides the video, like the swipe on the phone
+            .combinedClickable(onClick = onClick, onLongClick = onHide)
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+            ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize())
+            if (post.duration > 0) {
+                Text(
+                    formatDuration(post.duration), color = Color.White, fontSize = 11.sp,
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)
+                )
+            }
+        }
+        Column(Modifier.padding(10.dp)) {
+            Text(post.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text("r/${post.subreddit}  ·  ${formatScore(post.score)}  ·  ${post.numComments} comments", color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}

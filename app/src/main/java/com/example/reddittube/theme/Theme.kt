@@ -2,7 +2,9 @@ package com.lean.reddittube.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -45,6 +47,9 @@ fun RdTubeTheme(
         }
         else -> createDarkColorScheme(amoledMode)
     }
-    MaterialTheme(colorScheme = colorScheme, typography = Typography, content = content)
+    MaterialTheme(colorScheme = colorScheme, typography = Typography) {
+        // Inside MaterialTheme, which installs its own ripple
+        CompositionLocalProvider(LocalIndication provides RippleWithFocusRing, content = content)
+    }
 }
 

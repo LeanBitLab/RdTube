@@ -8,6 +8,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -19,6 +20,8 @@ import com.lean.reddittube.RdTubeApp
 import com.lean.reddittube.ui.main.HomeScreen
 import com.lean.reddittube.ui.main.MainScreenViewModel
 import com.lean.reddittube.ui.main.PlayerScreen
+import com.lean.reddittube.ui.tv.TvHomeScreen
+import com.lean.reddittube.ui.tv.isTvMode
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -31,6 +34,7 @@ private data object Player : NavKey
 fun MainNavigation() {
     val backStack = rememberNavBackStack(Home)
     val app = LocalContext.current.applicationContext as RdTubeApp
+    val isTv = remember { isTvMode(app) }
     val viewModel: MainScreenViewModel = viewModel { MainScreenViewModel(app.container.repository) }
 
     NavDisplay(
@@ -51,11 +55,19 @@ fun MainNavigation() {
         entryProvider =
             entryProvider {
                 entry<Home> {
-                    HomeScreen(
-                        viewModel = viewModel,
-                        onItemClick = { backStack.add(Player) },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    if (isTv) {
+                        TvHomeScreen(
+                            viewModel = viewModel,
+                            onItemClick = { backStack.add(Player) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        HomeScreen(
+                            viewModel = viewModel,
+                            onItemClick = { backStack.add(Player) },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
                 entry<Player> {
                     PlayerScreen(

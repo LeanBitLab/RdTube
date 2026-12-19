@@ -14,12 +14,19 @@ import androidx.compose.ui.Modifier
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.lean.reddittube.theme.RdTubeTheme
+import com.lean.reddittube.ui.tv.PREF_FORCE_TV
 import com.lean.reddittube.utils.RedditOAuthHelper
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Debug builds: `am start --ez force_tv true|false` flips the TV layout on a phone
+        if (BuildConfig.DEBUG && intent.hasExtra("force_tv")) {
+            getSharedPreferences("rdtube_prefs", MODE_PRIVATE).edit()
+                .putBoolean(PREF_FORCE_TV, intent.getBooleanExtra("force_tv", false)).apply()
+        }
 
         enableEdgeToEdge()
         // ponytail: app chrome is always dark, so force light (white) status/nav icons
