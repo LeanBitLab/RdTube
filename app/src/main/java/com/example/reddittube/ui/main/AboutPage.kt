@@ -36,14 +36,13 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• Android TV Support: TV home with nav rail and card grid, D-pad player, TV settings
-• TV Login by QR: Pair a TV with your phone's Reddit login, or log in from TV settings
-• Quality and Download on TV: Pick quality and download straight from the remote
-• Landscape Grid: The phone feed shows 3 columns in landscape
-• Easier Gestures: Wider volume and brightness zones, inset from the screen edge
-• Gesture Scroll Fix: The pager no longer scrolls while you drag volume or brightness
-• Instant Play/Pause: The play and pause button updates without delay
-• Audit Fixes: Load-more cursors, Imgur images, hidden posts, auto backup and OAuth requests
+• Support Dialog: Shown once after an update, with QR codes on TV, plus a TV Settings entry
+• TV Resume Fix: OK and play/pause keys resume a paused video, Play and Pause keys added
+• Search Header: Hides fully when collapsed and settles on release, with a slower slide
+• Download Audio: Tells you when the audio track could not be saved, removes partial files
+• TV Pairing: One thread per connection, 3 s read timeout, only the first valid session is used
+• Pairing Warning: Continue only when pairing was started on your own TV
+• Feed Polish: Smaller top gap, 300 ms thumbnail fade, larger text on TV cards
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
