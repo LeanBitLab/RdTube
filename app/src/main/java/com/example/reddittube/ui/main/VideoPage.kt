@@ -624,8 +624,10 @@ Box(
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(24.dp)
                 .align(Alignment.CenterStart)
+                // Inset from the edge (system back gesture lives there) and wide enough to grab
+                .padding(start = 12.dp)
+                .width(52.dp)
                 .systemGestureExclusion()
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
@@ -680,8 +682,9 @@ Box(
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(24.dp)
                 .align(Alignment.CenterEnd)
+                .padding(end = 12.dp)
+                .width(52.dp)
                 .systemGestureExclusion()
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
