@@ -100,7 +100,32 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
     private companion object {
         const val MIN_REQUEST_INTERVAL_MS = 200L
         const val MAX_RETRIES = 2
+        // Subreddit names are [A-Za-z0-9_] joined by '+': anything else would change the URL path or query
+        val UNSAFE_SUBREDDIT_CHARS = Regex("[^A-Za-z0-9_+]")
     }
+
+    private fun safeSubs(subreddits: String) = subreddits.replace(UNSAFE_SUBREDDIT_CHARS, "")
+
+    internal class Listing(val posts: List<RedditPost>, val after: String?)
+
+    /** One Reddit listing page: its video posts and the cursor for the next page (null at the end). */
+    internal fun parseListing(json: JSONObject): Listing? {
+        val data = json.optJSONObject("data") ?: return null
+        val children = data.optJSONArray("children") ?: return null
+        val posts = (0 until children.length()).mapNotNull { i ->
+            children.optJSONObject(i)?.optJSONObject("data")?.let { parseRedditPost(it) }
+        }
+        val after = if (data.isNull("after")) null else data.optString("after").ifEmpty { null }
+        return Listing(posts, after)
+    }
+
+    private fun MutableList<RedditPost>.addNew(posts: List<RedditPost>) {
+        posts.forEach { post -> if (none { it.id == post.id }) add(post) }
+    }
+
+    // "top?t=week" -> ("top", "&t=week")
+    private fun splitSort(sort: String) = sort.substringBefore("?") to
+        if (sort.contains("?")) "&" + sort.substringAfter("?") else ""
 
     /**
      * Throttled HTTP request with 429 retry. Returns raw response body string or null.
@@ -151,6 +176,8 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
                 Log.w("RedditRepository", "HTTP $code for $urlStr")
                 return null
             } catch (e: RedditError.RateLimited) {
+                throw e
+            } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("RedditRepository", "request error: ${e.message}")
@@ -289,30 +316,16 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             for (page in 0 until 2) {
                 val sortParam = sort.substringBefore('&').substringBefore('?')
                 val timeParam = if (sort.contains("t=")) "&t=" + sort.substringAfter("t=").substringBefore('&') else ""
-                val cleanSub = subreddit?.trim()?.removePrefix("r/")?.takeIf { it.isNotEmpty() }
-                val url = if (cleanSub != null) {
-                    "https://oauth.reddit.com/r/$cleanSub/search.json?q=${java.net.URLEncoder.encode(query, "UTF-8")}&restrict_sr=1&type=link&sort=$sortParam$timeParam&limit=100&raw_json=1&include_over_18=on" +
-                        (if (currentAfter != null) "&after=$currentAfter" else "")
-                } else {
-                    "https://oauth.reddit.com/search.json?q=${java.net.URLEncoder.encode(query, "UTF-8")}&type=link&sort=$sortParam$timeParam&limit=100&raw_json=1&include_over_18=on" +
-                        (if (currentAfter != null) "&after=$currentAfter" else "")
-                }
-                val json = performRequest(url, token, timeout = 10000) ?: break
-                val data = json.optJSONObject("data") ?: break
-                val newAfter = if (data.has("after") && !data.isNull("after")) data.optString("after").ifEmpty { null } else null
-                currentAfter = newAfter
-                if (newAfter != null) {
-                    finalAfter = newAfter
-                }
-                val children = data.optJSONArray("children") ?: break
-                for (i in 0 until children.length()) {
-                    val childData = children.getJSONObject(i).optJSONObject("data") ?: continue
-                    parseRedditPost(childData)?.let { post ->
-                        if (results.none { it.id == post.id }) {
-                            results.add(post)
-                        }
-                    }
-                }
+                val cleanSub = subreddit?.trim()?.removePrefix("r/")?.let { safeSubs(it) }?.takeIf { it.isNotEmpty() }
+                val encodedQuery = java.net.URLEncoder.encode(query, "UTF-8")
+                val scope = if (cleanSub != null) "r/$cleanSub/search.json?q=$encodedQuery&restrict_sr=1" else "search.json?q=$encodedQuery"
+                val url = "https://oauth.reddit.com/$scope&type=link&sort=$sortParam$timeParam&limit=100&raw_json=1&include_over_18=on" +
+                    (if (currentAfter != null) "&after=$currentAfter" else "")
+                val listing = parseListing(performRequest(url, token, timeout = 10000) ?: break) ?: break
+                currentAfter = listing.after
+                // The last page's cursor, so a finished search reports null instead of repeating its final page
+                finalAfter = listing.after
+                results.addNew(listing.posts)
                 if (results.size >= 20 || currentAfter == null) break
             }
         } catch (e: RedditError.RateLimited) {
@@ -336,54 +349,59 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
 
     override fun fetchMoreVideos(subreddits: String, afterMap: Map<String, String?>, sort: String, feed: String): Flow<FetchMoreResult> = flow {
         val token = RedditOAuthHelper.getOrFetchAccessToken(context) ?: run { emit(FetchMoreResult(emptyList(), afterMap)); return@flow }
-        val subs = subreddits.replace(" ", "").trim().split("+").filter { it.isNotEmpty() }
-        if (subs.isEmpty()) { emit(FetchMoreResult(emptyList(), afterMap)); return@flow }
+        val cleanSubs = safeSubs(subreddits)
+        val perSub = cleanSubs.split("+").filter { it.isNotEmpty() }
+        if (perSub.isEmpty()) { emit(FetchMoreResult(emptyList(), afterMap)); return@flow }
+        // A multi-subreddit feed first loaded as one combined listing keeps a single cursor under its full name
+        val subs = if (afterMap.containsKey(cleanSubs) && perSub.none { it != cleanSubs && afterMap.containsKey(it) }) listOf(cleanSubs) else perSub
 
-        val nextAfterMap = java.util.concurrent.ConcurrentHashMap<String, String?>(afterMap)
-        val allPosts = coroutineScope {
-            subs.map { sub ->
-                async(Dispatchers.IO) {
-                    val subPosts = mutableListOf<RedditPost>()
-                    var after = afterMap[sub] ?: ""
-                    for (page in 0 until 5) {
-                        if (subPosts.size >= 15) break
-                        try {
-                            val sortPath = if (sort.contains("?")) sort.substringBefore("?") else sort
-                            val sortExtra = if (sort.contains("?")) "&" + sort.substringAfter("?") else ""
-                            val urlStr = "https://oauth.reddit.com/r/$sub/$sortPath.json?limit=25&raw_json=1&include_over_18=on$sortExtra" +
-                                (if (after.isNotEmpty()) "&after=$after" else "")
-                            val json = performRequest(urlStr, token) ?: break
-                            val data = json.optJSONObject("data") ?: break
-                            after = if (data.has("after") && !data.isNull("after")) data.optString("after") else break
-                            val children = data.optJSONArray("children") ?: break
-                            for (i in 0 until children.length()) {
-                                val childData = children.getJSONObject(i).optJSONObject("data") ?: continue
-                                parseRedditPost(childData)?.let { post ->
-                                    if (subPosts.none { it.id == post.id }) {
-                                        subPosts.add(post)
-                                    }
-                                }
-                            }
-                        } catch (e: RedditError.RateLimited) {
-                            Log.w("RedditRepository", "fetchMore r/$sub rate limited, stopping")
-                            break
-                        } catch (e: Exception) {
-                            Log.e("RedditRepository", "fetchMore r/$sub page $page error: ${e.message}")
-                            break
-                        }
-                    }
-                    nextAfterMap[sub] = after
-                    subPosts
-                }
-            }.awaitAll().flatten().distinctBy { it.id }
+        val pages = coroutineScope {
+            subs.map { sub -> async(Dispatchers.IO) { fetchMoreFor(sub, afterMap, token, sort) } }.awaitAll()
         }
-        emit(FetchMoreResult(allPosts, nextAfterMap))
+        // Only this query's cursors: a null cursor means that subreddit is finished, a missing one that it has not been loaded yet
+        val nextAfterMap = HashMap<String, String?>()
+        subs.zip(pages).forEach { (sub, page) ->
+            if (page.ended) nextAfterMap[sub] = null else page.after?.let { nextAfterMap[sub] = it }
+        }
+        emit(FetchMoreResult(pages.flatMap { it.posts }.distinctBy { it.id }, nextAfterMap))
     }.flowOn(Dispatchers.IO)
+
+    private class SubPage(val posts: List<RedditPost>, val after: String?, val ended: Boolean)
+
+    private suspend fun fetchMoreFor(sub: String, afterMap: Map<String, String?>, token: String, sort: String): SubPage {
+        if (afterMap.containsKey(sub) && afterMap[sub] == null) return SubPage(emptyList(), null, ended = true)
+        var after = afterMap[sub]
+        var ended = false
+        val posts = mutableListOf<RedditPost>()
+        val (sortPath, sortExtra) = splitSort(sort)
+        for (page in 0 until 5) {
+            if (posts.size >= 15) break
+            try {
+                val urlStr = "https://oauth.reddit.com/r/$sub/$sortPath.json?limit=25&raw_json=1&include_over_18=on$sortExtra" +
+                    (if (after != null) "&after=$after" else "")
+                val listing = parseListing(performRequest(urlStr, token) ?: break) ?: break
+                posts.addNew(listing.posts)
+                after = listing.after
+                if (after == null) { ended = true; break }
+            } catch (e: RedditError.RateLimited) {
+                Log.w("RedditRepository", "fetchMore r/$sub rate limited, stopping")
+                break
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("RedditRepository", "fetchMore r/$sub page $page error: ${e.message}")
+                break
+            }
+        }
+        return SubPage(posts, after, ended)
+    }
 
     // Combined multi-subreddit fetch in a single fast HTTP query with fallback
     private suspend fun fetchOAuthJsonVideos(subreddits: String, sort: String = "hot", feed: String = "explore"): List<RedditPost> = coroutineScope {
-        val cleanSubs = subreddits.replace(" ", "").trim()
+        val cleanSubs = safeSubs(subreddits)
         if (cleanSubs.isEmpty()) return@coroutineScope emptyList()
+        // A fresh load restarts every cursor of this feed, so cursors of a previous query cannot linger
+        synchronized(afterMaps) { feedMap(feed).clear() }
 
         val token = RedditOAuthHelper.getOrFetchAccessToken(context)
             ?: throw RedditError.Unknown("Failed to authenticate with Reddit. Check your connection.")
@@ -452,14 +470,22 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
     override fun getAfterMap(feed: String): Map<String, String?> = synchronized(afterMaps) { feedMap(feed).toMap() }
 
     override fun saveAfterMap(map: Map<String, String?>, feed: String) = synchronized(afterMaps) {
-        if (map.isEmpty()) {
-            feedMap(feed).clear()
-        } else {
-            feedMap(feed).putAll(map)
-        }
+        // The map always describes the whole current query, so replace instead of merge
+        feedMap(feed).apply { clear(); putAll(map) }
+        Unit
     }
 
-    private fun parseRedditPost(childData: JSONObject): RedditPost? {
+    private fun previewMp4Url(targetData: JSONObject, childData: JSONObject): String =
+        (targetData.optJSONObject("preview") ?: childData.optJSONObject("preview"))
+            ?.optJSONArray("images")
+            ?.optJSONObject(0)
+            ?.optJSONObject("variants")
+            ?.optJSONObject("mp4")
+            ?.optJSONObject("source")
+            ?.optString("url", "")
+            ?.replace("&amp;", "&") ?: ""
+
+    internal fun parseRedditPost(childData: JSONObject): RedditPost? {
         val targetData = childData.optJSONArray("crosspost_parent_list")?.optJSONObject(0) ?: childData
 
         val isVideo = childData.optBoolean("is_video", false) || targetData.optBoolean("is_video", false)
@@ -467,7 +493,6 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         val url = childData.optString("url", "")
         val postHint = childData.optString("post_hint", "")
 
-        Log.i("RedditRepository", "Post debug: title='${childData.optString("title").take(20)}', domain='$domain', postHint='$postHint', url='$url', isVideo=$isVideo, hasMedia=${childData.has("media")}, hasSecureMedia=${childData.has("secure_media")}, hasPreview=${childData.has("preview")}")
 
         val isVideoCandidate = isVideo ||
             postHint == "hosted:video" || postHint == "rich:video" ||
@@ -518,14 +543,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             } else {
                 val previewFallback = targetData.optJSONObject("preview")?.optJSONObject("reddit_video_preview")?.optString("fallback_url")?.replace("&amp;", "&")
                     ?: childData.optJSONObject("preview")?.optJSONObject("reddit_video_preview")?.optString("fallback_url")?.replace("&amp;", "&")
-                val mp4Variant = (targetData.optJSONObject("preview") ?: childData.optJSONObject("preview"))
-                    ?.optJSONArray("images")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("variants")
-                    ?.optJSONObject("mp4")
-                    ?.optJSONObject("source")
-                    ?.optString("url", "")
-                    ?.replace("&amp;", "&") ?: ""
+                val mp4Variant = previewMp4Url(targetData, childData)
                 fallbackUrl = if (!previewFallback.isNullOrEmpty()) previewFallback else if (mp4Variant.isNotEmpty()) mp4Variant else rawUrl
                 dashUrl = ""
                 hlsUrl = ""
@@ -536,14 +554,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             hlsUrl = redditVideo.optString("hls_url").replace("&amp;", "&")
             duration = redditVideo.optInt("duration", 0)
         } else {
-            val mp4Variant = (targetData.optJSONObject("preview") ?: childData.optJSONObject("preview"))
-                ?.optJSONArray("images")
-                ?.optJSONObject(0)
-                ?.optJSONObject("variants")
-                ?.optJSONObject("mp4")
-                ?.optJSONObject("source")
-                ?.optString("url", "")
-                ?.replace("&amp;", "&") ?: ""
+            val mp4Variant = previewMp4Url(targetData, childData)
 
             if (mp4Variant.isNotEmpty()) {
                 fallbackUrl = mp4Variant
@@ -619,32 +630,22 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
     private suspend fun performOAuthRequest(subreddit: String, token: String, sort: String = "hot", feed: String = "explore"): List<RedditPost> {
         val list = mutableListOf<RedditPost>()
         var after: String? = null
-        val sortPath = if (sort.contains("?")) sort.substringBefore("?") else sort
-        val sortExtra = if (sort.contains("?")) "&" + sort.substringAfter("?") else ""
+        val (sortPath, sortExtra) = splitSort(sort)
         for (page in 0 until 5) {
             if (list.size >= 25) break
             try {
                 val urlStr = "https://oauth.reddit.com/r/$subreddit/$sortPath.json?limit=50&raw_json=1&include_over_18=on$sortExtra" +
                     (if (after != null) "&after=$after" else "")
                 // ponytail: throttled request
-                val json = performRequest(urlStr, token) ?: break
-
-                val data = json.optJSONObject("data") ?: break
-                after = if (data.has("after") && !data.isNull("after")) data.optString("after") else null
-                val children = data.optJSONArray("children")
-                if (children == null || children.length() == 0) break
-
-                for (i in 0 until children.length()) {
-                    val childData = children.getJSONObject(i).optJSONObject("data") ?: continue
-                    parseRedditPost(childData)?.let { post ->
-                        if (list.none { it.id == post.id }) {
-                            list.add(post)
-                        }
-                    }
-                }
+                val listing = parseListing(performRequest(urlStr, token) ?: break) ?: break
+                after = listing.after
+                list.addNew(listing.posts)
+                if (after == null) break
             } catch (e: RedditError.RateLimited) {
                 Log.w("RedditRepository", "r/$subreddit rate limited on page $page")
                 break
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.e("RedditRepository", "r/$subreddit page $page error: ${e.message}")
                 break
@@ -655,21 +656,9 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         if (list.isEmpty()) {
             try {
                 val publicUrl = "https://www.reddit.com/r/$subreddit/$sortPath.json?limit=50&raw_json=1&include_over_18=on$sortExtra"
-                val rawJson = performRawPublicRequest(publicUrl)
-                if (rawJson != null) {
-                    val json = JSONObject(rawJson)
-                    val children = json.optJSONObject("data")?.optJSONArray("children")
-                    if (children != null) {
-                        for (i in 0 until children.length()) {
-                            val childData = children.getJSONObject(i).optJSONObject("data") ?: continue
-                            parseRedditPost(childData)?.let { post ->
-                                if (list.none { it.id == post.id }) {
-                                    list.add(post)
-                                }
-                            }
-                        }
-                    }
-                }
+                performRawPublicRequest(publicUrl)?.let { parseListing(JSONObject(it)) }?.let { list.addNew(it.posts) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w("RedditRepository", "r/$subreddit public fallback error: ${e.message}")
             }
@@ -679,18 +668,9 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         if (list.size < 8) {
             try {
                 val searchUrl = "https://oauth.reddit.com/r/$subreddit/search.json?q=site:v.redd.it&restrict_sr=1&sort=$sortPath&limit=50&raw_json=1&include_over_18=on$sortExtra"
-                val json = performRequest(searchUrl, token)
-                val data = json?.optJSONObject("data")
-                val children = data?.optJSONArray("children")
-                if (children != null) {
-                    for (i in 0 until children.length()) {
-                        val childData = children.getJSONObject(i).optJSONObject("data") ?: continue
-                        val post = parseRedditPost(childData)
-                        if (post != null && list.none { it.id == post.id }) {
-                            list.add(post)
-                        }
-                    }
-                }
+                performRequest(searchUrl, token)?.let { parseListing(it) }?.let { list.addNew(it.posts) }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 Log.w("RedditRepository", "r/$subreddit site:v.redd.it search fallback failed: ${e.message}")
             }
@@ -702,8 +682,8 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
     }
 
     private suspend fun performRawPublicRequest(urlStr: String, timeout: Int = 12000): String? = withContext(Dispatchers.IO) {
+        val conn = URL(urlStr).openConnection() as HttpURLConnection
         try {
-            val conn = URL(urlStr).openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.setRequestProperty("User-Agent", RedditOAuthHelper.getUserAgent(context))
             conn.setRequestProperty("Accept", "application/json")
@@ -720,6 +700,8 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             }
         } catch (e: Exception) {
             Log.w("RedditRepository", "performRawPublicRequest failed for $urlStr: ${e.message}")
+        } finally {
+            conn.disconnect()
         }
         null
     }

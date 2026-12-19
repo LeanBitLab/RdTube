@@ -654,29 +654,24 @@ class MainScreenViewModel(
             } else {
                 _subscribedState.value = current.copy(isLoadingMore = true)
             }
+            // Read the live state at the end: a post hidden while the page was loading must stay hidden
+            fun liveState() = (if (isExplore) _exploreState else _subscribedState).value as? MainScreenUiState.Success
+            fun setLive(state: MainScreenUiState) { if (isExplore) _exploreState.value = state else _subscribedState.value = state }
             try {
                 dataRepository.fetchMoreVideos(query, afterMap, currentSort.value, feed).collect { result ->
                     dataRepository.saveAfterMap(result.afterMap, feed)
-                    val existingIds = current.data.mapTo(HashSet()) { it.id }
+                    val live = liveState() ?: return@collect
+                    val existingIds = live.data.mapTo(HashSet()) { it.id }
                     val newPosts = result.posts
                         .filter { it.id !in existingIds && !isHidden(it.id) }
                         .distinctBy { it.id }
-                    val updated = (current.data + newPosts).distinctBy { it.id }
-                    if (isExplore) {
-                        _exploreState.value = MainScreenUiState.Success(updated, isLoadingMore = false)
-                    } else {
-                        _subscribedState.value = MainScreenUiState.Success(updated, isLoadingMore = false)
-                    }
+                    setLive(MainScreenUiState.Success(live.data + newPosts, isLoadingMore = false))
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 showError(e)
-                if (isExplore) {
-                    _exploreState.value = current.copy(isLoadingMore = false)
-                } else {
-                    _subscribedState.value = current.copy(isLoadingMore = false)
-                }
+                liveState()?.let { setLive(it.copy(isLoadingMore = false)) }
             }
         }
     }

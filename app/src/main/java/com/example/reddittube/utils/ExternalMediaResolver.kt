@@ -13,6 +13,7 @@ object ExternalMediaResolver {
     private const val TAG = "ExternalMediaResolver"
     private const val USER_AGENT = "Mozilla/5.0 (Linux; Android 10; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
     private const val REDGIFS_ORIGIN = "https://www.redgifs.com"
+    private val IMGUR_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "bmp")
 
     private val tokenMutex = Mutex()
     private var cachedRedgifsToken: String? = null
@@ -38,6 +39,8 @@ object ExternalMediaResolver {
         val clean = url.substringBefore('?').substringBefore('#').trim()
         if (clean.contains("/a/") || clean.contains("/gallery/")) return null
         val filename = clean.substringAfterLast('/')
+        // Still images have no .mp4 twin on i.imgur.com
+        if (filename.substringAfter('.', "").lowercase() in IMGUR_IMAGE_EXTENSIONS) return null
         val id = filename.substringBefore('.')
         return if (id.isNotEmpty() && id != "a" && id != "gallery") {
             "https://i.imgur.com/$id.mp4"
@@ -135,35 +138,39 @@ object ExternalMediaResolver {
             val token = getOrFetchRedgifsToken() ?: return@withContext null
             val apiUrl = "https://api.redgifs.com/v2/gifs/${gifId.lowercase()}"
             val conn = URL(apiUrl).openConnection() as HttpURLConnection
-            conn.requestMethod = "GET"
-            conn.setRequestProperty("Authorization", "Bearer $token")
-            conn.setRequestProperty("User-Agent", USER_AGENT)
-            conn.setRequestProperty("Referer", "$REDGIFS_ORIGIN/")
-            conn.setRequestProperty("Origin", REDGIFS_ORIGIN)
-            conn.setRequestProperty("Accept", "application/json, text/plain, */*")
-            conn.connectTimeout = 6000
-            conn.readTimeout = 6000
+            try {
+                conn.requestMethod = "GET"
+                conn.setRequestProperty("Authorization", "Bearer $token")
+                conn.setRequestProperty("User-Agent", USER_AGENT)
+                conn.setRequestProperty("Referer", "$REDGIFS_ORIGIN/")
+                conn.setRequestProperty("Origin", REDGIFS_ORIGIN)
+                conn.setRequestProperty("Accept", "application/json, text/plain, */*")
+                conn.connectTimeout = 6000
+                conn.readTimeout = 6000
 
-            val code = conn.responseCode
-            if (code == 200) {
-                val raw = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(raw)
-                val urls = json.optJSONObject("gif")?.optJSONObject("urls")
-                val hd = urls?.optString("hd")?.takeIf { it.isNotEmpty() }
-                val sd = urls?.optString("sd")?.takeIf { it.isNotEmpty() }
-                val resolved = (hd ?: sd)
-                if (resolved != null) {
-                    cacheDirectRedgifsUrl(url, resolved)
-                    return@withContext resolved
+                val code = conn.responseCode
+                if (code == 200) {
+                    val raw = conn.inputStream.bufferedReader().use { it.readText() }
+                    val json = JSONObject(raw)
+                    val urls = json.optJSONObject("gif")?.optJSONObject("urls")
+                    val hd = urls?.optString("hd")?.takeIf { it.isNotEmpty() }
+                    val sd = urls?.optString("sd")?.takeIf { it.isNotEmpty() }
+                    val resolved = (hd ?: sd)
+                    if (resolved != null) {
+                        cacheDirectRedgifsUrl(url, resolved)
+                        return@withContext resolved
+                    }
+                } else if (code == 401 || code == 403) {
+                    Log.w(TAG, "Redgifs API auth failure $code for $gifId, clearing token")
+                    tokenMutex.withLock {
+                        cachedRedgifsToken = null
+                        tokenExpiryTime = 0L
+                    }
+                } else {
+                    Log.w(TAG, "Redgifs API response $code for $gifId")
                 }
-            } else if (code == 401 || code == 403) {
-                Log.w(TAG, "Redgifs API auth failure $code for $gifId, clearing token")
-                tokenMutex.withLock {
-                    cachedRedgifsToken = null
-                    tokenExpiryTime = 0L
-                }
-            } else {
-                Log.w(TAG, "Redgifs API response $code for $gifId")
+            } finally {
+                conn.disconnect()
             }
         } catch (e: Exception) {
             Log.w(TAG, "Redgifs audio resolution failed for $gifId: ${e.message}")
@@ -177,8 +184,8 @@ object ExternalMediaResolver {
             if (cachedRedgifsToken != null && now < tokenExpiryTime) {
                 return@withLock cachedRedgifsToken
             }
+            val conn = URL("https://api.redgifs.com/v2/auth/temporary").openConnection() as HttpURLConnection
             try {
-                val conn = URL("https://api.redgifs.com/v2/auth/temporary").openConnection() as HttpURLConnection
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("User-Agent", USER_AGENT)
                 conn.setRequestProperty("Referer", "$REDGIFS_ORIGIN/")
@@ -202,6 +209,8 @@ object ExternalMediaResolver {
                 }
             } catch (e: Exception) {
                 Log.w(TAG, "Failed to fetch Redgifs temporary token: ${e.message}")
+            } finally {
+                conn.disconnect()
             }
             null
         }

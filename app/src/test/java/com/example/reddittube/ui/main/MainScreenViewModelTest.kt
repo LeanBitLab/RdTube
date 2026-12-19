@@ -228,6 +228,29 @@ class MainScreenViewModelTest {
     }
 
     @Test
+    fun `post hidden while loadMore runs stays hidden`() = runTest(testDispatcher) {
+        val first = RedditPost("id_1", "Initial 1", "test", "author", 100, "/r/test/1", "url", "url", "", "")
+        val second = RedditPost("id_2", "Initial 2", "test", "author", 90, "/r/test/2", "url", "url", "", "")
+        val more = RedditPost("id_3", "More 3", "test", "author", 60, "/r/test/3", "url", "url", "", "")
+        val repo = FakeRepository(
+            fetchResult = { flowOf(listOf(first, second)) },
+            fetchMoreResult = { flow { kotlinx.coroutines.delay(1000); emit(FetchMoreResult(listOf(more), mapOf("test" to "t3_after"))) } },
+            afterMap = { mapOf("test" to "t3_init") }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        viewModel.loadMore(true)
+        testDispatcher.scheduler.advanceTimeBy(500)
+        viewModel.hidePost(first)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val data = (viewModel.exploreState.value as MainScreenUiState.Success).data
+        assert(data.map { it.id } == listOf("id_2", "id_3")) { "got ${data.map { it.id }}" }
+    }
+
+    @Test
     fun `searchVideos queries repository with sort and updates videoSearchResults`() = runTest(testDispatcher) {
         val searchPost = RedditPost("search_1", "Found Video", "searchsub", "author", 50, "/r/s/1", "url", "url", "", "")
         var requestedSort = ""
