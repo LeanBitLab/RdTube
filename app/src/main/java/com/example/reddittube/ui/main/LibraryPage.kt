@@ -1,5 +1,6 @@
 package com.lean.reddittube.ui.main
 
+import com.lean.reddittube.ui.tv.isTvMode
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -62,7 +63,7 @@ fun LibraryPage(
             .fillMaxSize()
             .background(Color.Black)
             .statusBarsPadding()
-            .padding(top = TopBarHeight + 2.dp)
+            .padding(top = if (isTvMode(LocalContext.current)) 20.dp else TopBarHeight + 2.dp)
     ) {
         // Segmented Control (Enclosed Pill Matching SearchPage)
         Surface(

@@ -1,5 +1,6 @@
 package com.lean.reddittube.ui.main
 
+import com.lean.reddittube.ui.tv.isTvMode
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -209,7 +210,7 @@ fun SearchPage(
             .fillMaxSize()
             .background(Color.Black)
             .statusBarsPadding()
-            .padding(top = TopBarHeight + 2.dp)
+            .padding(top = if (isTvMode(LocalContext.current)) 20.dp else TopBarHeight + 2.dp)
             .nestedScroll(headerScrollConnection)
     ) {
       Box(

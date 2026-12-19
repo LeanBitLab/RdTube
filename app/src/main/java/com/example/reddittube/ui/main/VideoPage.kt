@@ -482,6 +482,7 @@ fun VideoPage(
     }
 
     val canvasFocus = remember { FocusRequester() }
+    val actionsFocus = remember { FocusRequester() }
     var canvasHadFocus by remember(post.id) { mutableStateOf(false) }
     // The overlay is the control panel: while it shows, the D-pad moves between its buttons;
     // when it is hidden the keys drive playback. Back hides the panel before it leaves the player.
@@ -512,7 +513,12 @@ Box(
                 .focusRequester(canvasFocus)
                 .focusable()
                 .onKeyEvent { event ->
-                    if (event.type != KeyEventType.KeyDown || showOverlay) return@onKeyEvent false
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    // Overlay visible: Down moves into the action buttons, other keys keep default handling
+                    if (showOverlay) {
+                        if (isTv && event.key == Key.DirectionDown) { actionsFocus.requestFocus(); return@onKeyEvent true }
+                        return@onKeyEvent false
+                    }
                     when (event.key) {
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else {
@@ -1140,12 +1146,18 @@ Box(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onPreviewKeyEvent { e ->
+                            val up = isTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp
+                            if (up) canvasFocus.requestFocus()
+                            up
+                        }
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Comments button
                     MinimalButton(
+                        modifier = Modifier.focusRequester(actionsFocus),
                         onClick = {
                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                             onCommentClick(post)

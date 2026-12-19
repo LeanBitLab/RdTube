@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -242,16 +243,7 @@ private fun TvFeedGrid(
     val context = LocalContext.current
     // Read when the grid enters composition, so a change made on the About page applies on return
     val columns = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).getInt(PREF_TV_COLUMNS, DEFAULT_TV_COLUMNS) }
-    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 20.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            // The rail already names the tab: a heading shows only for a custom subreddit
-            if (title.isNotEmpty()) Text(title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            MinimalButton(onClick = onSort, label = "Sort") { Icon(Icons.Filled.Sort, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
-            Spacer(Modifier.width(12.dp))
-            MinimalButton(onClick = onRefresh, label = "Refresh") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
-        }
-        Spacer(Modifier.size(16.dp))
+    Box(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp)) {
         when (state) {
             is MainScreenUiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color.White) }
             is MainScreenUiState.Error -> Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
@@ -274,6 +266,8 @@ private fun TvFeedGrid(
                     columns = GridCells.Fixed(columns),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
+                    // Top padding leaves room for the floating buttons; cards scroll under them
+                    contentPadding = PaddingValues(top = 76.dp, bottom = 20.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(state.data, key = { it.id }) { post ->
@@ -281,6 +275,15 @@ private fun TvFeedGrid(
                     }
                 }
             }
+        }
+        val pill = Modifier.background(Color.Black.copy(alpha = 0.85f), RoundedCornerShape(16.dp))
+        Row(Modifier.fillMaxWidth().padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            // The rail already names the tab: a heading shows only for a custom subreddit
+            if (title.isNotEmpty()) Text(title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = pill.padding(horizontal = 12.dp, vertical = 4.dp))
+            Spacer(Modifier.weight(1f))
+            MinimalButton(modifier = pill, onClick = onSort, label = "Sort") { Icon(Icons.Filled.Sort, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+            Spacer(Modifier.width(12.dp))
+            MinimalButton(modifier = pill, onClick = onRefresh, label = "Refresh") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
         }
     }
 }

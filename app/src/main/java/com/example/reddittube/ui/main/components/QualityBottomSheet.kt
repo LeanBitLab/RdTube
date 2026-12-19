@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -25,6 +27,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import com.lean.reddittube.ui.tv.isTvMode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,13 +56,18 @@ fun QualityBottomSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     var selectedSpeed by remember { mutableStateOf(currentSpeed) }
+    val isTv = remember { isTvMode(context) }
+    val qualities = listOf("Auto", "1080p", "720p", "480p", "360p", "240p")
+    val selectedFocus = remember { FocusRequester() }
+    // On a TV the remote starts on the current choice, not on the touch-only drag handle
+    if (isTv) LaunchedEffect(Unit) { if (currentQuality in qualities) selectedFocus.requestFocus() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color.Black,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        dragHandle = {
+        dragHandle = if (isTv) null else ({
             Box(
                 modifier = Modifier
                     .padding(vertical = 12.dp)
@@ -64,11 +75,12 @@ fun QualityBottomSheet(
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.25f))
             )
-        }
+        })
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 8.dp)
         ) {
             Text(
@@ -79,11 +91,11 @@ fun QualityBottomSheet(
             )
             Spacer(modifier = Modifier.height(10.dp))
 
-            val qualities = listOf("Auto", "1080p", "720p", "480p", "360p", "240p")
             qualities.forEach { qual ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (currentQuality == qual) Modifier.focusRequester(selectedFocus) else Modifier)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
                             onQualitySelected(qual)

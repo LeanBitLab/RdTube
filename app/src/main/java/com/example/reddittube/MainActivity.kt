@@ -15,6 +15,8 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.lifecycleScope
 import com.lean.reddittube.theme.RdTubeTheme
 import com.lean.reddittube.ui.tv.PREF_FORCE_TV
+import com.lean.reddittube.ui.tv.isTvMode
+import android.content.pm.ActivityInfo
 import com.lean.reddittube.utils.RedditOAuthHelper
 import com.lean.reddittube.utils.TvPairing
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +32,9 @@ class MainActivity : ComponentActivity() {
             getSharedPreferences("rdtube_prefs", MODE_PRIVATE).edit()
                 .putBoolean(PREF_FORCE_TV, intent.getBooleanExtra("force_tv", false)).apply()
         }
+
+        // A TV is always landscape; this also keeps the forced-TV layout landscape on a phone
+        if (isTvMode(this)) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
         enableEdgeToEdge()
         // ponytail: app chrome is always dark, so force light (white) status/nav icons
