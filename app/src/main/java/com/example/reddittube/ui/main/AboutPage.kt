@@ -1,5 +1,8 @@
 package com.lean.reddittube.ui.main
 
+import com.lean.reddittube.ui.tv.DEFAULT_TV_COLUMNS
+import com.lean.reddittube.ui.tv.PREF_TV_COLUMNS
+import com.lean.reddittube.ui.tv.isTvMode
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -309,6 +312,38 @@ fun AboutPage(
                                             .fillMaxWidth(),
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                     )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (isTvMode(context)) {
+                    HorizontalDivider(color = SettingsDividerColor)
+                    var tvColumns by remember { mutableStateOf(sharedPreferences.getInt(PREF_TV_COLUMNS, DEFAULT_TV_COLUMNS)) }
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text("Grid Columns", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("Videos per row on the TV home", color = TextMuted, fontSize = 11.sp)
+                        Spacer(Modifier.height(8.dp))
+                        Surface(shape = RoundedCornerShape(12.dp), color = SettingsSubCardBg, modifier = Modifier.fillMaxWidth()) {
+                            Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                (3..6).forEach { n ->
+                                    val isSelected = tvColumns == n
+                                    Surface(
+                                        onClick = { tvColumns = n; sharedPreferences.edit().putInt(PREF_TV_COLUMNS, n).apply() },
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isSelected) Color.White else Color.Transparent,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = n.toString(),
+                                            color = if (isSelected) Color.Black else TextSecondary,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                            modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth(),
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                        )
+                                    }
                                 }
                             }
                         }

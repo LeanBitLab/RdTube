@@ -1,5 +1,8 @@
 package com.lean.reddittube.ui.tv
 
+import android.content.Context
+import androidx.compose.foundation.basicMarquee
+import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -235,6 +238,9 @@ private fun TvFeedGrid(
     onRefresh: () -> Unit,
     onSort: () -> Unit
 ) {
+    val context = LocalContext.current
+    // Read when the grid enters composition, so a change made on the About page applies on return
+    val columns = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).getInt(PREF_TV_COLUMNS, DEFAULT_TV_COLUMNS) }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -262,7 +268,7 @@ private fun TvFeedGrid(
                 LaunchedEffect(nearEnd, state.data.size) { if (nearEnd) onLoadMore() }
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Adaptive(280.dp),
+                    columns = GridCells.Fixed(columns),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
@@ -300,8 +306,13 @@ private fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: () -> Uni
             }
         }
         Column(Modifier.padding(10.dp)) {
-            Text(post.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text("r/${post.subreddit}  ·  ${formatScore(post.score)}  ·  ${post.numComments} comments", color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            // One line on every card keeps the grid even; the focused card scrolls the full title
+            Text(
+                post.title, color = TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = if (focused) Modifier.basicMarquee(initialDelayMillis = 600) else Modifier
+            )
+            Text("r/${post.subreddit}  ·  ${formatScore(post.score)}", color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
