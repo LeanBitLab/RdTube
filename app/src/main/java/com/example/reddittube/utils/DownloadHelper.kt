@@ -17,8 +17,6 @@ import java.io.BufferedInputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
-import java.net.HttpURLConnection
-import java.net.URL
 import java.nio.ByteBuffer
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -131,19 +129,6 @@ object DownloadHelper {
                 listOfNotNull(tempVideoFile, tempAudioFile, tempOutputFile).forEach { if (it.exists()) it.delete() }
             }
         }
-    }
-
-    private fun openConnection(urlString: String): HttpURLConnection {
-        val url = URL(urlString)
-        val connection = url.openConnection() as HttpURLConnection
-        connection.setRequestProperty("User-Agent", "RedditTube/1.0 (by /u/reddittube_app)")
-        connection.connectTimeout = 15000
-        connection.readTimeout = 15000
-        connection.connect()
-        if (connection.responseCode >= 400) {
-            throw Exception("HTTP ${connection.responseCode} for $urlString")
-        }
-        return connection
     }
 
     private fun downloadFile(context: Context, urlString: String, outputFile: File) {

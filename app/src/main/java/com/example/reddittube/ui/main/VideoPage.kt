@@ -1,16 +1,35 @@
 package com.lean.reddittube.ui.main
 import com.lean.reddittube.theme.*
 
+import android.Manifest
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.lean.reddittube.ui.tv.isTvMode
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,6 +38,8 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -104,6 +125,8 @@ fun VideoPage(
     onLike: (RedditPost) -> Unit = {},
     onSwipeAdvance: () -> Unit = {},
     onNext: () -> Unit = {},
+    onPreviousVideo: () -> Unit = {},
+    onNextVideo: () -> Unit = {},
     onSubredditClick: (String) -> Unit = {},
     isMuted: Boolean = false,
     onMuteChange: (Boolean) -> Unit = {},
@@ -111,11 +134,13 @@ fun VideoPage(
     onRotationLockChange: (Boolean) -> Unit = {},
     onCommentClick: (RedditPost) -> Unit = {},
     onBack: (() -> Unit)? = null,
-    onRefresh: () -> Unit = {}
+    onRefresh: () -> Unit = {},
+    onEdgeGesture: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
+    val isTv = remember { isTvMode(context) }
     val sharedPreferences = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
 
     // Onboarding, Seek Feedback & Refresh state
@@ -187,6 +212,8 @@ fun VideoPage(
     // Buffering & playback status
     var isBuffering by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(true) }
+    // What the user asked for: flips the moment play()/pause() is called, even while buffering
+    var playRequested by remember { mutableStateOf(exoPlayer.playWhenReady) }
     var pendingAutoPlay by remember { mutableStateOf(false) }
 
     val currentOnNext by rememberUpdatedState(onNext)
@@ -249,6 +276,9 @@ fun VideoPage(
             }
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playRequested = playWhenReady
             }
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(tag, "error=${error.localizedMessage}, cause=${error.cause?.localizedMessage}")
@@ -348,12 +378,32 @@ fun VideoPage(
     var showVolumeHud by remember { mutableStateOf(false) }
     var hudJob by remember { mutableStateOf<Job?>(null) }
 
-    // Transient play/pause indicator
-    var showPlayPauseTransient by remember { mutableStateOf<Boolean?>(null) }
-    var transientJob by remember { mutableStateOf<Job?>(null) }
-
     // Downloader status
     var downloadProgress by remember { mutableStateOf<String?>(null) }
+    val startDownload: () -> Unit = {
+        if (downloadProgress == null) {
+            coroutineScope.launch {
+                val dlUrl = com.lean.reddittube.utils.ExternalMediaResolver.getCachedRedgifsVideo(post.contentUrl.ifEmpty { post.videoUrl }) ?: post.fallbackUrl
+                DownloadHelper.downloadRedditVideo(
+                    context = context,
+                    fallbackUrl = dlUrl,
+                    dashUrl = if (com.lean.reddittube.utils.ExternalMediaResolver.isRedgifsUrl(post.contentUrl)) "" else post.dashUrl,
+                    title = post.title,
+                    onProgress = { text -> downloadProgress = text },
+                    onComplete = { success, result ->
+                        downloadProgress = null
+                        if (success) Toast.makeText(context, "Saved to Downloads: $result", Toast.LENGTH_LONG).show()
+                        else Toast.makeText(context, "Download failed: $result", Toast.LENGTH_LONG).show()
+                    }
+                )
+            }
+        }
+    }
+    // Android 9 and below cannot write to the shared Downloads folder without this permission
+    val storagePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startDownload()
+        else Toast.makeText(context, "Storage permission is needed to save videos", Toast.LENGTH_LONG).show()
+    }
 
     val activity = context as? Activity
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -382,6 +432,17 @@ fun VideoPage(
         }
     }
 
+    val seekBy: (Long) -> Unit = { deltaMs ->
+        val target = exoPlayer.currentPosition + deltaMs
+        exoPlayer.seekTo(if (deltaMs < 0) target.coerceAtLeast(0) else target.coerceAtMost(exoPlayer.duration.coerceAtLeast(0)))
+        seekFeedback = if (deltaMs < 0) "« 10s" else "10s »"
+        seekFeedbackJob?.cancel()
+        seekFeedbackJob = coroutineScope.launch {
+            delay(800)
+            seekFeedback = null
+        }
+    }
+
     // Overlay visibility (auto-hide)
     var showOverlay by remember { mutableStateOf(true) }
     var overlayJob by remember { mutableStateOf<Job?>(null) }
@@ -402,7 +463,8 @@ fun VideoPage(
 
     // Apply orientation on active video
     LaunchedEffect(isActive, isRotationLocked) {
-        if (isActive && activity != null) {
+        // A TV has a fixed landscape screen and no rotation sensor
+        if (!isTv && isActive && activity != null) {
             activity.requestedOrientation = if (isRotationLocked) {
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             } else {
@@ -423,15 +485,61 @@ fun VideoPage(
         }
     }
 
+    val canvasFocus = remember { FocusRequester() }
+    val actionsFocus = remember { FocusRequester() }
+    var canvasHadFocus by remember(post.id) { mutableStateOf(false) }
+    // The overlay is the control panel: while it shows, the D-pad moves between its buttons;
+    // when it is hidden the keys drive playback. Back hides the panel before it leaves the player.
+    BackHandler(enabled = isTv && isActive && showOverlay) { showOverlay = false }
+    // Focus the canvas when the page opens (nothing has focus yet) and again when the panel hides
+    val inputMode = LocalInputModeManager.current
+    LaunchedEffect(isActive, showOverlay) {
+        if (isTv && isActive && (!showOverlay || !canvasHadFocus)) {
+            inputMode.requestInputMode(InputMode.Keyboard)
+            canvasFocus.requestFocus()
+            canvasHadFocus = true
+        }
+    }
+
 Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && showOverlay) resetOverlayTimer(4000L)
+                false
+            }
     ) {
         // ExoPlayer canvas — tap toggles overlay (reveal never pauses; pause only on a visible-surface tap)
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .focusRequester(canvasFocus)
+                .focusable()
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    // Overlay visible: Down moves into the action buttons, other keys keep default handling
+                    if (showOverlay) {
+                        if (isTv && event.key == Key.DirectionDown) { actionsFocus.requestFocus(); return@onKeyEvent true }
+                        return@onKeyEvent false
+                    }
+                    when (event.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> {
+                            if (exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED) exoPlayer.pause() else {
+                                if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0)
+                                exoPlayer.play()
+                            }
+                            showOverlay = true
+                            resetOverlayTimer(4000L)
+                            true
+                        }
+                        Key.DirectionLeft, Key.MediaRewind -> { seekBy(-10000L); true }
+                        Key.DirectionRight, Key.MediaFastForward -> { seekBy(10000L); true }
+                        Key.DirectionUp, Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
+                        Key.DirectionDown, Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
+                        else -> false
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onDoubleTap = { offset ->
@@ -439,27 +547,9 @@ Box(
                             val isLeftThird = offset.x < width / 3f
                             val isRightThird = offset.x > (width * 2f / 3f)
                             val isHaptic = sharedPreferences.getBoolean("pref_haptic_feedback", true)
-                            if (isLeftThird) {
+                            if (isLeftThird || isRightThird) {
                                 if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val newPos = (exoPlayer.currentPosition - 10000).coerceAtLeast(0)
-                                exoPlayer.seekTo(newPos)
-                                seekFeedback = "« 10s"
-                                seekFeedbackJob?.cancel()
-                                seekFeedbackJob = coroutineScope.launch {
-                                    delay(800)
-                                    seekFeedback = null
-                                }
-                            } else if (isRightThird) {
-                                if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val dur = exoPlayer.duration.coerceAtLeast(0)
-                                val newPos = (exoPlayer.currentPosition + 10000).coerceAtMost(dur)
-                                exoPlayer.seekTo(newPos)
-                                seekFeedback = "10s »"
-                                seekFeedbackJob?.cancel()
-                                seekFeedbackJob = coroutineScope.launch {
-                                    delay(800)
-                                    seekFeedback = null
-                                }
+                                seekBy(if (isLeftThird) -10000L else 10000L)
                             }
                         },
                         onTap = {
@@ -516,7 +606,9 @@ Box(
         ) {
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    // A SurfaceView re-syncs with the compositor every frame while the pager scrolls, which
+                    // dropped ~40% of frames on page changes; a TextureView scrolls like any other view
+                    (if (isTv) android.view.LayoutInflater.from(ctx).inflate(com.lean.reddittube.R.layout.player_view_texture, null) as PlayerView else PlayerView(ctx)).apply {
                         player = exoPlayer
                         useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -536,9 +628,12 @@ Box(
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(24.dp)
                 .align(Alignment.CenterStart)
+                // Inset from the edge (system back gesture lives there) and wide enough to grab
+                .padding(start = 12.dp)
+                .width(52.dp)
                 .systemGestureExclusion()
+                .edgeGestureLock { onEdgeGesture(it) }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = {
@@ -592,9 +687,11 @@ Box(
         Box(
             modifier = Modifier
                 .fillMaxHeight()
-                .width(24.dp)
                 .align(Alignment.CenterEnd)
+                .padding(end = 12.dp)
+                .width(52.dp)
                 .systemGestureExclusion()
+                .edgeGestureLock { onEdgeGesture(it) }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = {
@@ -756,28 +853,6 @@ Box(
             )
         }
 
-        // Transient play/pause visual
-        AnimatedVisibility(
-            visible = showPlayPauseTransient != null,
-            modifier = Modifier.align(Alignment.Center),
-            enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.8f),
-            exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.8f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .background(Color.Black.copy(alpha = 0.5f), shape = CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (showPlayPauseTransient == true) Icons.Default.PlayArrow else Icons.Default.Pause,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        }
-
         // Center Replay / Play action button when video ends or when overlay is open.
         // While playing it hides after 1.5s, well before the rest of the overlay (4s):
         // it covers the video, the progress bar and actions don't.
@@ -791,7 +866,7 @@ Box(
             }
         }
         AnimatedVisibility(
-            visible = (centerButtonVisible && showPlayPauseTransient == null) || (isEnded && showPlayPauseTransient == null),
+            visible = centerButtonVisible || isEnded,
             modifier = Modifier.align(Alignment.Center),
             enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.85f),
             exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f)
@@ -806,17 +881,10 @@ Box(
                         if (exoPlayer.playbackState == Player.STATE_ENDED) {
                             exoPlayer.seekTo(0)
                             exoPlayer.play()
-                        } else if (exoPlayer.isPlaying) {
+                        } else if (exoPlayer.playWhenReady) {
                             exoPlayer.pause()
-                            showPlayPauseTransient = false
                         } else {
                             exoPlayer.play()
-                            showPlayPauseTransient = true
-                        }
-                        transientJob?.cancel()
-                        transientJob = coroutineScope.launch {
-                            delay(600)
-                            showPlayPauseTransient = null
                         }
                         resetOverlayTimer(4000L)
                     },
@@ -825,12 +893,12 @@ Box(
                 Icon(
                     imageVector = when {
                         isEnded -> Icons.Default.Replay
-                        isPlaying -> Icons.Default.Pause
+                        playRequested -> Icons.Default.Pause
                         else -> Icons.Default.PlayArrow
                     },
                     contentDescription = when {
                         isEnded -> "Replay Video"
-                        isPlaying -> "Pause Video"
+                        playRequested -> "Pause Video"
                         else -> "Play Video"
                     },
                     tint = Color.White,
@@ -1058,12 +1126,18 @@ Box(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .onPreviewKeyEvent { e ->
+                            val up = isTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp
+                            if (up) canvasFocus.requestFocus()
+                            up
+                        }
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     // Comments button
                     MinimalButton(
+                        modifier = Modifier.focusRequester(actionsFocus),
                         onClick = {
                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                             onCommentClick(post)
@@ -1080,8 +1154,8 @@ Box(
                     ) {
                         Icon(Icons.Default.Settings, contentDescription = "Quality", tint = Color.White, modifier = Modifier.size(14.dp))
                     }
-// Rotation lock
-                    MinimalButton(
+// Rotation lock (not on a TV)
+                    if (!isTv) MinimalButton(
                         onClick = {
                             val nextLocked = !isRotationLocked
                             onRotationLockChange(nextLocked)
@@ -1152,22 +1226,12 @@ Box(
 // Download / Save
                     MinimalButton(
                         onClick = {
-                            if (downloadProgress == null) {
-                                coroutineScope.launch {
-                                    val dlUrl = com.lean.reddittube.utils.ExternalMediaResolver.getCachedRedgifsVideo(post.contentUrl.ifEmpty { post.videoUrl }) ?: post.fallbackUrl
-                                    DownloadHelper.downloadRedditVideo(
-                                        context = context,
-                                        fallbackUrl = dlUrl,
-                                        dashUrl = if (com.lean.reddittube.utils.ExternalMediaResolver.isRedgifsUrl(post.contentUrl)) "" else post.dashUrl,
-                                        title = post.title,
-                                        onProgress = { text -> downloadProgress = text },
-                                        onComplete = { success, result ->
-                                            downloadProgress = null
-                                            if (success) Toast.makeText(context, "Saved to Downloads: $result", Toast.LENGTH_LONG).show()
-                                            else Toast.makeText(context, "Download failed: $result", Toast.LENGTH_LONG).show()
-                                        }
-                                    )
-                                }
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            } else {
+                                startDownload()
                             }
                         },
                         label = ""
@@ -1381,4 +1445,22 @@ private fun applyQualitySetting(player: ExoPlayer, quality: String) {
         .setMaxVideoSize(maxVideoSize.first, maxVideoSize.second)
         .build()
     player.trackSelectionParameters = parameters
+}
+
+/**
+ * Reports true while a finger is down on this node. Used to stop the vertical pager from also
+ * scrolling during a volume or brightness drag; the pager can start its own drag otherwise.
+ */
+private fun Modifier.edgeGestureLock(onActive: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        onActive(true)
+        try {
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+            } while (event.changes.any { it.pressed })
+        } finally {
+            onActive(false)
+        }
+    }
 }

@@ -8,7 +8,6 @@ import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.OutputStreamWriter
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.UUID
@@ -123,6 +122,21 @@ object RedditOAuthHelper {
         return !prefs.getString(KEY_USER_REFRESH_TOKEN, "").isNullOrEmpty()
     }
 
+    fun getRefreshToken(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_USER_REFRESH_TOKEN, null)?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Stores a session received from another device; the access token is refreshed on next use. */
+    fun saveSession(context: Context, refreshToken: String, username: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_USER_REFRESH_TOKEN, refreshToken)
+            .putString(KEY_USERNAME, username)
+            .remove(KEY_USER_ACCESS_TOKEN)
+            .remove(KEY_USER_TOKEN_EXPIRES_AT)
+            .apply()
+    }
+
     fun getUsername(context: Context): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getString(KEY_USERNAME, null)
@@ -172,64 +186,55 @@ object RedditOAuthHelper {
         prefs.edit().remove(KEY_OAUTH_STATE).apply()
 
         if (savedState == null || state != savedState) {
-            Log.e("RedditOAuth", "OAuth state mismatch or missing, possible CSRF attack. Expected: $savedState, Got: $state")
+            Log.e("RedditOAuth", "OAuth state mismatch or missing, possible CSRF attack")
             return@withContext false
         }
-        val clientId = getClientId(context)
-        val userAgent = getUserAgent(context)
-        val redirectUri = getRedirectUri(context)
 
+        val json = requestToken(
+            context,
+            "grant_type=authorization_code&code=${Uri.encode(code)}&redirect_uri=${Uri.encode(getRedirectUri(context))}"
+        ) ?: return@withContext false
+        val accessToken = json.optString("access_token")
+        if (accessToken.isEmpty()) return@withContext false
+
+        prefs.edit()
+            .putString(KEY_USER_ACCESS_TOKEN, accessToken)
+            .putString(KEY_USER_REFRESH_TOKEN, json.optString("refresh_token"))
+            .putLong(KEY_USER_TOKEN_EXPIRES_AT, System.currentTimeMillis() + (json.optLong("expires_in", 3600L) * 1000L))
+            .apply()
+        fetchAndSaveUsername(context, accessToken, prefs)
+        true
+    }
+
+    /** POST to Reddit's token endpoint (same headers for every grant type); null on any failure. */
+    private fun requestToken(context: Context, params: String): JSONObject? {
+        val conn = URL("https://www.reddit.com/api/v1/access_token").openConnection() as HttpURLConnection
         try {
-            val url = URL("https://www.reddit.com/api/v1/access_token")
-            val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "POST"
             conn.doOutput = true
-
-            val authString = "$clientId:"
-            val authBase64 = Base64.encodeToString(authString.toByteArray(), Base64.NO_WRAP)
+            val authBase64 = Base64.encodeToString("${getClientId(context)}:".toByteArray(), Base64.NO_WRAP)
             conn.setRequestProperty("Authorization", "Basic $authBase64")
-            conn.setRequestProperty("User-Agent", userAgent)
+            conn.setRequestProperty("User-Agent", getUserAgent(context))
             conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             conn.connectTimeout = 15000
             conn.readTimeout = 15000
-
-            val params = "grant_type=authorization_code&code=$code&redirect_uri=${Uri.encode(redirectUri)}"
-            val writer = OutputStreamWriter(conn.outputStream)
-            writer.write(params)
-            writer.flush()
-            writer.close()
-
-            if (conn.responseCode == 200) {
-                val response = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
-                val accessToken = json.optString("access_token")
-                val refreshToken = json.optString("refresh_token")
-                val expiresIn = json.optLong("expires_in", 3600L)
-
-                if (accessToken.isNotEmpty()) {
-                    prefs.edit()
-                        .putString(KEY_USER_ACCESS_TOKEN, accessToken)
-                        .putString(KEY_USER_REFRESH_TOKEN, refreshToken)
-                        .putLong(KEY_USER_TOKEN_EXPIRES_AT, System.currentTimeMillis() + (expiresIn * 1000L))
-                        .apply()
-
-                    // Fetch username
-                    fetchAndSaveUsername(context, accessToken, prefs)
-                    return@withContext true
-                }
-            } else {
-                Log.e("RedditOAuth", "Token exchange failed with code: ${conn.responseCode}")
+            conn.outputStream.use { it.write(params.toByteArray()) }
+            if (conn.responseCode != 200) {
+                Log.e("RedditOAuth", "Token request failed with code: ${conn.responseCode}")
+                return null
             }
+            return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         } catch (e: Exception) {
-            Log.e("RedditOAuth", "Exception during token exchange: ${e.message}")
+            Log.e("RedditOAuth", "Token request error: ${e.message}")
+            return null
+        } finally {
+            conn.disconnect()
         }
-        false
     }
 
     private fun fetchAndSaveUsername(context: Context, accessToken: String, prefs: android.content.SharedPreferences) {
+        val conn = URL("https://oauth.reddit.com/api/v1/me").openConnection() as HttpURLConnection
         try {
-            val url = URL("https://oauth.reddit.com/api/v1/me")
-            val conn = url.openConnection() as HttpURLConnection
             conn.requestMethod = "GET"
             conn.setRequestProperty("Authorization", "Bearer $accessToken")
             conn.setRequestProperty("User-Agent", getUserAgent(context))
@@ -237,23 +242,21 @@ object RedditOAuthHelper {
             conn.readTimeout = 10000
 
             if (conn.responseCode == 200) {
-                val response = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
-                val name = json.optString("name")
+                val name = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).optString("name")
                 if (name.isNotEmpty()) {
                     prefs.edit().putString(KEY_USERNAME, name).apply()
                 }
             }
         } catch (e: Exception) {
             Log.w("RedditOAuth", "Failed to fetch username: ${e.message}")
+        } finally {
+            conn.disconnect()
         }
     }
 
     @Synchronized
     fun getOrFetchAccessToken(context: Context): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val clientId = getClientId(context)
-        val userAgent = getUserAgent(context)
 
         // 1. If user is logged in, use and refresh User Access Token (unlocks 18+/NSFW content!)
         val userRefreshToken = prefs.getString(KEY_USER_REFRESH_TOKEN, "")
@@ -286,86 +289,24 @@ object RedditOAuthHelper {
             prefs.edit().putString(KEY_DEVICE_ID, deviceId).apply()
         }
 
-        try {
-            val url = URL("https://www.reddit.com/api/v1/access_token")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-
-            val authString = "$clientId:"
-            val authBase64 = Base64.encodeToString(authString.toByteArray(), Base64.NO_WRAP)
-            conn.setRequestProperty("Authorization", "Basic $authBase64")
-            conn.setRequestProperty("User-Agent", userAgent)
-            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            conn.connectTimeout = 15000
-            conn.readTimeout = 15000
-
-            val params = "grant_type=https://oauth.reddit.com/grants/installed_client&device_id=$deviceId"
-            val writer = OutputStreamWriter(conn.outputStream)
-            writer.write(params)
-            writer.flush()
-            writer.close()
-
-            if (conn.responseCode == 200) {
-                val response = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
-                val token = json.optString("access_token")
-                val expiresIn = json.optLong("expires_in", 3600L)
-                if (token.isNotEmpty()) {
-                    prefs.edit()
-                        .putString(KEY_ACCESS_TOKEN, token)
-                        .putLong(KEY_TOKEN_EXPIRES_AT, System.currentTimeMillis() + (expiresIn * 1000L))
-                        .apply()
-                    return token
-                }
-            } else {
-                Log.e("RedditOAuth", "OAuth token POST failed with code: ${conn.responseCode}")
-            }
-        } catch (e: Exception) {
-            Log.e("RedditOAuth", "Exception during OAuth fetch: ${e.message}")
-        }
-        return null
+        val json = requestToken(context, "grant_type=https://oauth.reddit.com/grants/installed_client&device_id=$deviceId") ?: return null
+        val token = json.optString("access_token")
+        if (token.isEmpty()) return null
+        prefs.edit()
+            .putString(KEY_ACCESS_TOKEN, token)
+            .putLong(KEY_TOKEN_EXPIRES_AT, System.currentTimeMillis() + (json.optLong("expires_in", 3600L) * 1000L))
+            .apply()
+        return token
     }
 
     private fun refreshUserToken(context: Context, prefs: android.content.SharedPreferences, refreshToken: String): String? {
-        val clientId = getClientId(context)
-        val userAgent = getUserAgent(context)
-        try {
-            val url = URL("https://www.reddit.com/api/v1/access_token")
-            val conn = url.openConnection() as HttpURLConnection
-            conn.requestMethod = "POST"
-            conn.doOutput = true
-
-            val authString = "$clientId:"
-            val authBase64 = Base64.encodeToString(authString.toByteArray(), Base64.NO_WRAP)
-            conn.setRequestProperty("Authorization", "Basic $authBase64")
-            conn.setRequestProperty("User-Agent", userAgent)
-            conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            conn.connectTimeout = 15000
-            conn.readTimeout = 15000
-
-            val params = "grant_type=refresh_token&refresh_token=$refreshToken"
-            val writer = OutputStreamWriter(conn.outputStream)
-            writer.write(params)
-            writer.flush()
-            writer.close()
-
-            if (conn.responseCode == 200) {
-                val response = conn.inputStream.bufferedReader().use { it.readText() }
-                val json = JSONObject(response)
-                val token = json.optString("access_token")
-                val expiresIn = json.optLong("expires_in", 3600L)
-                if (token.isNotEmpty()) {
-                    prefs.edit()
-                        .putString(KEY_USER_ACCESS_TOKEN, token)
-                        .putLong(KEY_USER_TOKEN_EXPIRES_AT, System.currentTimeMillis() + (expiresIn * 1000L))
-                        .apply()
-                    return token
-                }
-            }
-        } catch (e: Exception) {
-            Log.w("RedditOAuth", "Failed to refresh user token: ${e.message}")
-        }
-        return null
+        val json = requestToken(context, "grant_type=refresh_token&refresh_token=${Uri.encode(refreshToken)}") ?: return null
+        val token = json.optString("access_token")
+        if (token.isEmpty()) return null
+        prefs.edit()
+            .putString(KEY_USER_ACCESS_TOKEN, token)
+            .putLong(KEY_USER_TOKEN_EXPIRES_AT, System.currentTimeMillis() + (json.optLong("expires_in", 3600L) * 1000L))
+            .apply()
+        return token
     }
 }

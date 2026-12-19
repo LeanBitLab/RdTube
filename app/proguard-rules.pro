@@ -51,9 +51,6 @@
 
 # Preserve app data models and JSON deserialization classes
 -keep class com.lean.reddittube.data.** { *; }
--keep class com.example.reddittube.data.** { *; }
--keep class com.lean.reddittube.utils.GitHubRelease { *; }
--keep class com.lean.reddittube.utils.GitHubAsset { *; }
 
 # -------------------------------------------------------------------
 # AndroidX Media3 / ExoPlayer

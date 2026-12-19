@@ -5,6 +5,15 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
+    <!-- Scaled to 80% and centred so the art sits inside the 66dp adaptive-icon safe zone -->
+    <group
+        android:scaleX="0.8"
+        android:scaleY="0.8"
+        android:pivotX="58"
+        android:pivotY="52.25"
+        android:translateX="-4"
+        android:translateY="1.75">
+
     <path
         android:fillColor="#FFFFFF"
         android:strokeColor="#FFFFFF"
@@ -22,4 +31,5 @@
     <path
         android:fillColor="#FFFFFF"
         android:pathData="M65,29 m-5,0 a5,5 0 1,0 10,0 a5,5 0 1,0 -10,0" />
+    </group>
 </vector>

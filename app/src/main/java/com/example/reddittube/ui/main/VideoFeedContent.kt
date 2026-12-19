@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
+import com.lean.reddittube.ui.tv.isTvMode
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,6 +66,7 @@ fun VideoFeedContent(
         pageCount = { distinctData.size }
     )
     val coroutineScope = rememberCoroutineScope()
+    var edgeGestureActive by remember { mutableStateOf(false) }
     val activity = context as? Activity
     val autoMuteNsfw = remember { sharedPreferences.getBoolean("pref_auto_mute_nsfw", true) }
     var isMuted by remember { mutableStateOf(!defaultUnmuted) }
@@ -82,7 +84,8 @@ fun VideoFeedContent(
             activity.window.attributes = lp
         }
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            // Hand rotation back to the system: forcing portrait here froze every other page for good
+            if (!isTvMode(context)) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activity?.window?.attributes?.let { lp ->
                 lp.screenBrightness = initialBrightness
                 activity.window.attributes = lp
@@ -179,6 +182,7 @@ fun VideoFeedContent(
             VerticalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
+                userScrollEnabled = !edgeGestureActive,
                 key = { index -> if (index in distinctData.indices) distinctData[index].id else index }
             ) { pageIndex ->
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -200,10 +204,13 @@ fun VideoFeedContent(
                             onLike = onLike,
                             onSwipeAdvance = onNext,
                             onNext = onNext,
+                            onPreviousVideo = { coroutineScope.launch { pagerState.animateScrollToPage((pageIndex - 1).coerceAtLeast(0)) } },
+                            onNextVideo = { coroutineScope.launch { pagerState.animateScrollToPage((pageIndex + 1).coerceAtMost(distinctData.lastIndex)) } },
                             onSubredditClick = onSubredditClick,
                             onCommentClick = onCommentClick,
                             onBack = onBack,
-                            onRefresh = onRefresh
+                            onRefresh = onRefresh,
+                            onEdgeGesture = { edgeGestureActive = it }
                         )
                     } else if (pageIndex in distinctData.indices) {
                         // Placeholder to maintain pager structure without heavy player

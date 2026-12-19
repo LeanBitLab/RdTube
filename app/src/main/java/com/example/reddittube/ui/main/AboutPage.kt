@@ -102,12 +102,13 @@ fun AboutPage(
         AlertDialog(
             onDismissRequest = { showClearDialog = false },
             title = { Text("Clear Thumbnail Cache?", color = TextPrimary, fontWeight = FontWeight.Bold) },
-            text = { Text("Frees up in-memory image thumbnail cache.", color = TextSecondary) },
+            text = { Text("Frees up the image thumbnail cache in memory and on storage.", color = TextSecondary) },
             confirmButton = {
                 TextButton(
                     onClick = {
                         showClearDialog = false
                         com.lean.reddittube.ui.main.components.clearThumbnailCache()
+                        com.lean.reddittube.ui.main.components.clearThumbnailDiskCache(context)
                         Toast.makeText(context, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
                     }
                 ) {

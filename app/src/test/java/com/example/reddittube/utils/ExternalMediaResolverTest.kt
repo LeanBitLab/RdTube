@@ -31,6 +31,8 @@ class ExternalMediaResolverTest {
     fun testResolveImgurDirectUrl() {
         assertEquals("https://i.imgur.com/abc1234.mp4", ExternalMediaResolver.resolveImgurDirectUrl("https://imgur.com/abc1234.gifv"))
         assertEquals("https://i.imgur.com/xyz987.mp4", ExternalMediaResolver.resolveImgurDirectUrl("https://i.imgur.com/xyz987.mp4"))
+        assertNull(ExternalMediaResolver.resolveImgurDirectUrl("https://i.imgur.com/xyz987.jpg"))
+        assertNull(ExternalMediaResolver.resolveImgurDirectUrl("https://i.imgur.com/xyz987.PNG?1"))
         assertEquals("https://i.imgur.com/test12.mp4", ExternalMediaResolver.resolveImgurDirectUrl("https://imgur.com/test12"))
         assertNull(ExternalMediaResolver.resolveImgurDirectUrl("https://imgur.com/gallery/test12"))
         assertNull(ExternalMediaResolver.resolveImgurDirectUrl("https://imgur.com/a/test12"))
