@@ -214,6 +214,8 @@ fun TvHomeScreen(
 private fun TvRailItem(tab: TvTab, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
+            // Same width for every item so the focus ring is the same size on each tab
+            .width(88.dp)
             // Moving the focus onto a rail item opens its page, like a TV launcher
             .onFocusChanged { if (it.isFocused) onSelect() }
             .clip(RoundedCornerShape(16.dp))

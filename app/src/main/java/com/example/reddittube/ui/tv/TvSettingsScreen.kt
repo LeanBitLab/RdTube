@@ -29,7 +29,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -56,6 +63,7 @@ fun TvSettingsScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
     var group by rememberSaveable { mutableStateOf(SettingsGroup.PLAYBACK) }
+    val categoryFocus = remember { FocusRequester() }
 
     Row(modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 20.dp)) {
         Column(Modifier.width(260.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -67,6 +75,7 @@ fun TvSettingsScreen(modifier: Modifier = Modifier) {
                     fontWeight = if (g == group) FontWeight.Bold else FontWeight.Medium,
                     modifier = Modifier
                         .fillMaxWidth()
+                        .then(if (g == group) Modifier.focusRequester(categoryFocus) else Modifier)
                         .clip(RoundedCornerShape(12.dp))
                         .background(if (g == group) Color.White.copy(alpha = 0.16f) else Color.Transparent)
                         // Like the rail: moving the focus onto a category opens it
@@ -77,7 +86,10 @@ fun TvSettingsScreen(modifier: Modifier = Modifier) {
             }
         }
         Column(
-            Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+            Modifier.weight(1f).fillMaxHeight().onPreviewKeyEvent {
+                // The focus search skips the category list from a lower row, so send Left there directly
+                if (it.key == Key.DirectionLeft && it.type == KeyEventType.KeyDown) categoryFocus.requestFocus() else false
+            }.verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (group) {
