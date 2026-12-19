@@ -596,7 +596,9 @@ Box(
         ) {
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    // A SurfaceView re-syncs with the compositor every frame while the pager scrolls, which
+                    // dropped ~40% of frames on page changes; a TextureView scrolls like any other view
+                    (if (isTv) android.view.LayoutInflater.from(ctx).inflate(com.lean.reddittube.R.layout.player_view_texture, null) as PlayerView else PlayerView(ctx)).apply {
                         player = exoPlayer
                         useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
