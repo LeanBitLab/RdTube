@@ -20,7 +20,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lean.reddittube.BuildConfig
 import com.lean.reddittube.theme.SurfaceRaised
+import com.lean.reddittube.utils.RedditOAuthHelper
 import com.lean.reddittube.theme.TextMuted
 import com.lean.reddittube.theme.TextPrimary
 import com.lean.reddittube.theme.TextSecondary
@@ -51,12 +52,12 @@ import com.lean.reddittube.ui.main.components.clearThumbnailCache
 import com.lean.reddittube.ui.main.components.clearThumbnailDiskCache
 
 private enum class SettingsGroup(val label: String) {
-    PLAYBACK("Playback"), FEED("Feed & Media"), STORAGE("Storage"), ABOUT("About")
+    PLAYBACK("Playback"), FEED("Feed & Media"), ACCOUNT("Account"), STORAGE("Storage"), ABOUT("About")
 }
 
 /**
  * Settings for a TV: categories on the left, large rows on the right, all driven by OK and the D-pad.
- * Uses the same preference keys as the phone's About page; account, API keys and links are left to the phone.
+ * Uses the same preference keys as the phone's About page; API keys and links are left to the phone.
  */
 @Composable
 fun TvSettingsScreen(modifier: Modifier = Modifier) {
@@ -111,6 +112,7 @@ fun TvSettingsScreen(modifier: Modifier = Modifier) {
                         "Feed Prefetch Depth", "Upcoming videos buffered in the background")
                     ToggleRow(prefs, "pref_unrestricted_nsfw", true, "Unrestricted Content", "Allow unrestricted media in feeds")
                 }
+                SettingsGroup.ACCOUNT -> AccountRows(prefs)
                 SettingsGroup.STORAGE -> SettingRow("Clear Thumbnail Cache", "Free the preview images kept in memory and on storage", null) {
                     clearThumbnailCache()
                     clearThumbnailDiskCache(context)
@@ -182,5 +184,39 @@ private fun SettingRow(
         }
         if (value != null) Text(value, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
         trailing?.invoke()
+    }
+}
+
+@Composable
+private fun AccountRows(prefs: android.content.SharedPreferences) {
+    val context = LocalContext.current
+    var loggedIn by remember { mutableStateOf(RedditOAuthHelper.isLoggedIn(context)) }
+    var username by remember { mutableStateOf(RedditOAuthHelper.getUsername(context)) }
+    // The browser login finishes in MainActivity after this screen is already showing
+    DisposableEffect(prefs) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            loggedIn = RedditOAuthHelper.isLoggedIn(context)
+            username = RedditOAuthHelper.getUsername(context)
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+    SettingRow(
+        "Reddit Account", "Unlocks unrestricted subreddits and media",
+        if (loggedIn) "u/${username ?: "User"}" else "Not connected"
+    ) {}
+    if (loggedIn) {
+        SettingRow("Log Out", "Remove this Reddit account from the app", null) {
+            RedditOAuthHelper.logout(context)
+            Toast.makeText(context, "Logged out from Reddit", Toast.LENGTH_SHORT).show()
+        }
+    } else {
+        SettingRow("Log In", "Opens the browser to sign in to Reddit", null) {
+            try {
+                RedditOAuthHelper.launchLogin(context)
+            } catch (e: android.content.ActivityNotFoundException) {
+                Toast.makeText(context, "This TV has no browser to sign in with", Toast.LENGTH_LONG).show()
+            }
+        }
     }
 }
