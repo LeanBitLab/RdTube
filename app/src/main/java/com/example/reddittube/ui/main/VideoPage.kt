@@ -38,6 +38,8 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -132,7 +134,8 @@ fun VideoPage(
     onRotationLockChange: (Boolean) -> Unit = {},
     onCommentClick: (RedditPost) -> Unit = {},
     onBack: (() -> Unit)? = null,
-    onRefresh: () -> Unit = {}
+    onRefresh: () -> Unit = {},
+    onEdgeGesture: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
@@ -209,6 +212,8 @@ fun VideoPage(
     // Buffering & playback status
     var isBuffering by remember { mutableStateOf(true) }
     var isPlaying by remember { mutableStateOf(true) }
+    // What the user asked for: flips the moment play()/pause() is called, even while buffering
+    var playRequested by remember { mutableStateOf(exoPlayer.playWhenReady) }
     var pendingAutoPlay by remember { mutableStateOf(false) }
 
     val currentOnNext by rememberUpdatedState(onNext)
@@ -271,6 +276,9 @@ fun VideoPage(
             }
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
+            }
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                playRequested = playWhenReady
             }
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(tag, "error=${error.localizedMessage}, cause=${error.cause?.localizedMessage}")
@@ -369,10 +377,6 @@ fun VideoPage(
     var showBrightnessHud by remember { mutableStateOf(false) }
     var showVolumeHud by remember { mutableStateOf(false) }
     var hudJob by remember { mutableStateOf<Job?>(null) }
-
-    // Transient play/pause indicator
-    var showPlayPauseTransient by remember { mutableStateOf<Boolean?>(null) }
-    var transientJob by remember { mutableStateOf<Job?>(null) }
 
     // Downloader status
     var downloadProgress by remember { mutableStateOf<String?>(null) }
@@ -521,7 +525,7 @@ Box(
                     }
                     when (event.key) {
                         Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> {
-                            if (exoPlayer.isPlaying) exoPlayer.pause() else {
+                            if (exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED) exoPlayer.pause() else {
                                 if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0)
                                 exoPlayer.play()
                             }
@@ -629,6 +633,7 @@ Box(
                 .padding(start = 12.dp)
                 .width(52.dp)
                 .systemGestureExclusion()
+                .edgeGestureLock { onEdgeGesture(it) }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = {
@@ -686,6 +691,7 @@ Box(
                 .padding(end = 12.dp)
                 .width(52.dp)
                 .systemGestureExclusion()
+                .edgeGestureLock { onEdgeGesture(it) }
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = {
@@ -847,28 +853,6 @@ Box(
             )
         }
 
-        // Transient play/pause visual
-        AnimatedVisibility(
-            visible = showPlayPauseTransient != null,
-            modifier = Modifier.align(Alignment.Center),
-            enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.8f),
-            exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.8f)
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(72.dp)
-                    .background(Color.Black.copy(alpha = 0.5f), shape = CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    if (showPlayPauseTransient == true) Icons.Default.PlayArrow else Icons.Default.Pause,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(36.dp)
-                )
-            }
-        }
-
         // Center Replay / Play action button when video ends or when overlay is open.
         // While playing it hides after 1.5s, well before the rest of the overlay (4s):
         // it covers the video, the progress bar and actions don't.
@@ -882,7 +866,7 @@ Box(
             }
         }
         AnimatedVisibility(
-            visible = (centerButtonVisible && showPlayPauseTransient == null) || (isEnded && showPlayPauseTransient == null),
+            visible = centerButtonVisible || isEnded,
             modifier = Modifier.align(Alignment.Center),
             enter = fadeIn(tween(150)) + scaleIn(tween(150), initialScale = 0.85f),
             exit = fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.85f)
@@ -897,17 +881,10 @@ Box(
                         if (exoPlayer.playbackState == Player.STATE_ENDED) {
                             exoPlayer.seekTo(0)
                             exoPlayer.play()
-                        } else if (exoPlayer.isPlaying) {
+                        } else if (exoPlayer.playWhenReady) {
                             exoPlayer.pause()
-                            showPlayPauseTransient = false
                         } else {
                             exoPlayer.play()
-                            showPlayPauseTransient = true
-                        }
-                        transientJob?.cancel()
-                        transientJob = coroutineScope.launch {
-                            delay(600)
-                            showPlayPauseTransient = null
                         }
                         resetOverlayTimer(4000L)
                     },
@@ -916,12 +893,12 @@ Box(
                 Icon(
                     imageVector = when {
                         isEnded -> Icons.Default.Replay
-                        isPlaying -> Icons.Default.Pause
+                        playRequested -> Icons.Default.Pause
                         else -> Icons.Default.PlayArrow
                     },
                     contentDescription = when {
                         isEnded -> "Replay Video"
-                        isPlaying -> "Pause Video"
+                        playRequested -> "Pause Video"
                         else -> "Play Video"
                     },
                     tint = Color.White,
@@ -1468,4 +1445,22 @@ private fun applyQualitySetting(player: ExoPlayer, quality: String) {
         .setMaxVideoSize(maxVideoSize.first, maxVideoSize.second)
         .build()
     player.trackSelectionParameters = parameters
+}
+
+/**
+ * Reports true while a finger is down on this node. Used to stop the vertical pager from also
+ * scrolling during a volume or brightness drag; the pager can start its own drag otherwise.
+ */
+private fun Modifier.edgeGestureLock(onActive: (Boolean) -> Unit): Modifier = pointerInput(Unit) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        onActive(true)
+        try {
+            do {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+            } while (event.changes.any { it.pressed })
+        } finally {
+            onActive(false)
+        }
+    }
 }

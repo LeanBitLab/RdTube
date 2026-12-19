@@ -66,6 +66,7 @@ fun VideoFeedContent(
         pageCount = { distinctData.size }
     )
     val coroutineScope = rememberCoroutineScope()
+    var edgeGestureActive by remember { mutableStateOf(false) }
     val activity = context as? Activity
     val autoMuteNsfw = remember { sharedPreferences.getBoolean("pref_auto_mute_nsfw", true) }
     var isMuted by remember { mutableStateOf(!defaultUnmuted) }
@@ -181,6 +182,7 @@ fun VideoFeedContent(
             VerticalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize(),
+                userScrollEnabled = !edgeGestureActive,
                 key = { index -> if (index in distinctData.indices) distinctData[index].id else index }
             ) { pageIndex ->
                 Box(modifier = Modifier.fillMaxSize()) {
@@ -207,7 +209,8 @@ fun VideoFeedContent(
                             onSubredditClick = onSubredditClick,
                             onCommentClick = onCommentClick,
                             onBack = onBack,
-                            onRefresh = onRefresh
+                            onRefresh = onRefresh,
+                            onEdgeGesture = { edgeGestureActive = it }
                         )
                     } else if (pageIndex in distinctData.indices) {
                         // Placeholder to maintain pager structure without heavy player
