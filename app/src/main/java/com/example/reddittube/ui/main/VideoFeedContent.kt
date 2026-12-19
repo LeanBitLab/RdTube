@@ -83,7 +83,8 @@ fun VideoFeedContent(
             activity.window.attributes = lp
         }
         onDispose {
-            if (!isTvMode(context)) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            // Hand rotation back to the system: forcing portrait here froze every other page for good
+            if (!isTvMode(context)) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             activity?.window?.attributes?.let { lp ->
                 lp.screenBrightness = initialBrightness
                 activity.window.attributes = lp
