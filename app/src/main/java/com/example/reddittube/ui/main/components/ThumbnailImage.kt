@@ -177,7 +177,7 @@ fun ThumbnailImage(url: String, contentDescription: String?, modifier: Modifier 
     Box(modifier = modifier) {
         AnimatedVisibility(
             visible = currentBitmap != null,
-            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(150))
+            enter = androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(300))
         ) {
             if (currentBitmap != null) {
                 Box(modifier = Modifier.fillMaxSize()) {

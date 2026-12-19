@@ -114,7 +114,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-// ponytail: Single video page with ExoPlayer, edge gestures, metadata, quick actions, player slider
+// Single video page with ExoPlayer, edge gestures, metadata, quick actions, player slider
 @Composable
 fun VideoPage(
     post: RedditPost,
@@ -518,21 +518,30 @@ Box(
                 .focusable()
                 .onKeyEvent { event ->
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
+                    // Play/pause keys work with the overlay up or down (it stays up while paused)
+                    when (event.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                            val ended = exoPlayer.playbackState == Player.STATE_ENDED
+                            val pause = when (event.key) {
+                                Key.MediaPlay -> false
+                                Key.MediaPause -> true
+                                else -> exoPlayer.playWhenReady && !ended
+                            }
+                            if (pause) exoPlayer.pause() else {
+                                if (ended) exoPlayer.seekTo(0)
+                                exoPlayer.play()
+                            }
+                            showOverlay = true
+                            resetOverlayTimer(4000L)
+                            return@onKeyEvent true
+                        }
+                    }
                     // Overlay visible: Down moves into the action buttons, other keys keep default handling
                     if (showOverlay) {
                         if (isTv && event.key == Key.DirectionDown) { actionsFocus.requestFocus(); return@onKeyEvent true }
                         return@onKeyEvent false
                     }
                     when (event.key) {
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> {
-                            if (exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED) exoPlayer.pause() else {
-                                if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0)
-                                exoPlayer.play()
-                            }
-                            showOverlay = true
-                            resetOverlayTimer(4000L)
-                            true
-                        }
                         Key.DirectionLeft, Key.MediaRewind -> { seekBy(-10000L); true }
                         Key.DirectionRight, Key.MediaFastForward -> { seekBy(10000L); true }
                         Key.DirectionUp, Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
@@ -574,7 +583,7 @@ Box(
                     )
                 }
                 .pointerInput(Unit) {
-                    // ponytail: swipe left -> history (mark watched), swipe right -> like. Horizontal only,
+                    // swipe left -> history (mark watched), swipe right -> like. Horizontal only,
                     // so it never conflicts with vertical pager nav or edge volume/brightness.
                     var totalX = 0f
                     detectHorizontalDragGestures(
@@ -785,7 +794,7 @@ Box(
             )
         }
 
-        // ponytail: edge zones removed — unified gesture surface above classifies by start X.
+        // edge zones removed — unified gesture surface above classifies by start X.
 
         // Swipe-to-like / swipe-to-history minimal glassmorphic visualizer
         val likeAlpha = swipeProgress.coerceIn(0f, 1f)

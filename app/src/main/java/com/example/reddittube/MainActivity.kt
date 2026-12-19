@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
         if (isTvMode(this)) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
 
         enableEdgeToEdge()
-        // ponytail: app chrome is always dark, so force light (white) status/nav icons
+        // app chrome is always dark, so force light (white) status/nav icons
         // regardless of system night mode — fixes invisible icons in system light mode
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
@@ -108,7 +108,7 @@ class MainActivity : ComponentActivity() {
         }
         android.app.AlertDialog.Builder(this)
             .setTitle("Pair with TV")
-            .setMessage("Send your Reddit login to the TV at $host?")
+            .setMessage("Send your Reddit login to the TV at $host?\n\nOnly continue if you just opened pairing on your own TV.")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Send") { _, _ ->
                 lifecycleScope.launch {

@@ -44,6 +44,23 @@ class TvPairingTest {
         server.close()
     }
 
+    @Test fun `a silent connection does not block a real phone and only one session is taken`() {
+        val key = TvPairing.newKey()
+        val sessions = java.util.concurrent.atomic.AtomicInteger()
+        val server = TvPairing.Server(key) { _, _ -> sessions.incrementAndGet() }
+        server.start()
+        // positive control: with one client at a time this connection holds the server for its whole timeout
+        java.net.Socket("127.0.0.1", server.port).use {
+            val started = System.nanoTime()
+            assertTrue(TvPairing.send("127.0.0.1", server.port, key, "refresh123", "alice"))
+            assertTrue("pairing waited ${(System.nanoTime() - started) / 1_000_000} ms", System.nanoTime() - started < 1_500_000_000L)
+        }
+        assertEquals(1, sessions.get())
+        assertFalse(TvPairing.send("127.0.0.1", server.port, key, "second", "bob"))
+        assertEquals(1, sessions.get())
+        server.close()
+    }
+
     @Test fun `the QR code decodes back to the pairing link`() {
         val link = TvPairing.link("192.168.1.40", 45123, TvPairing.newKey())
         val size = 520

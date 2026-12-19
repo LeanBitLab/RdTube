@@ -73,6 +73,8 @@ import com.lean.reddittube.ui.main.MainScreenUiState
 import com.lean.reddittube.ui.main.MainScreenViewModel
 import com.lean.reddittube.ui.main.SearchPage
 import com.lean.reddittube.ui.main.components.CommentsBottomSheet
+import com.lean.reddittube.ui.main.components.SupportDialog
+import com.lean.reddittube.ui.main.components.shouldShowSupportDialog
 import com.lean.reddittube.ui.main.components.MinimalButton
 import com.lean.reddittube.ui.main.components.SortBottomSheet
 import com.lean.reddittube.ui.main.components.ThumbnailImage
@@ -103,6 +105,10 @@ fun TvHomeScreen(
     val likedIds by viewModel.likedIdsFlow.collectAsStateWithLifecycle()
 
     var page by rememberSaveable { mutableIntStateOf(0) }
+    var showSupportDialog by rememberSaveable { mutableStateOf(false) }
+    val appContext = LocalContext.current
+    LaunchedEffect(Unit) { if (shouldShowSupportDialog(appContext)) showSupportDialog = true }
+    if (showSupportDialog) SupportDialog(onClose = { showSupportDialog = false })
     // Nothing has focus when the screen opens, so the first D-pad press would do nothing
     val firstRailFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
@@ -306,7 +312,7 @@ private fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: () -> Uni
             ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize())
             if (post.duration > 0) {
                 Text(
-                    formatDuration(post.duration), color = Color.White, fontSize = 11.sp,
+                    formatDuration(post.duration), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)
                 )
             }
@@ -318,7 +324,7 @@ private fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: () -> Uni
                 overflow = TextOverflow.Ellipsis,
                 modifier = if (focused) Modifier.basicMarquee(initialDelayMillis = 600) else Modifier
             )
-            Text("r/${post.subreddit}  ·  ${formatScore(post.score)}", color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("r/${post.subreddit}  ·  ${formatScore(post.score)}", color = TextSecondary, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

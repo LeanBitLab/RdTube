@@ -55,6 +55,7 @@ import com.lean.reddittube.utils.TvPairing
 import com.lean.reddittube.theme.TextMuted
 import com.lean.reddittube.theme.TextPrimary
 import com.lean.reddittube.theme.TextSecondary
+import com.lean.reddittube.ui.main.components.SupportDialog
 import com.lean.reddittube.ui.main.components.clearThumbnailCache
 import com.lean.reddittube.ui.main.components.clearThumbnailDiskCache
 
@@ -68,6 +69,8 @@ private enum class SettingsGroup(val label: String) {
  */
 @Composable
 fun TvSettingsScreen(modifier: Modifier = Modifier) {
+    var showSupport by remember { mutableStateOf(false) }
+    if (showSupport) SupportDialog(onClose = { showSupport = false })
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
     var group by rememberSaveable { mutableStateOf(SettingsGroup.PLAYBACK) }
@@ -128,6 +131,7 @@ fun TvSettingsScreen(modifier: Modifier = Modifier) {
                 SettingsGroup.ABOUT -> {
                     SettingRow("Version", "RdTube", "v${BuildConfig.VERSION_NAME}") {}
                     SettingRow("Source", "github.com/LeanBitLab/RdTube", null) {}
+                    SettingRow("Support RdTube", "Scan a code with your phone to sponsor development", null) { showSupport = true }
                 }
             }
             Spacer(Modifier.padding(bottom = 12.dp))
@@ -278,7 +282,7 @@ private fun PairingDialog(onDone: () -> Unit) {
     }
 }
 
-private fun qrBitmap(text: String, size: Int = 520): android.graphics.Bitmap {
+internal fun qrBitmap(text: String, size: Int = 520): android.graphics.Bitmap {
     val matrix = TvPairing.qrMatrix(text, size)
     val pixels = IntArray(size * size) { i -> if (matrix[i % size, i / size]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
     return android.graphics.Bitmap.createBitmap(pixels, size, size, android.graphics.Bitmap.Config.ARGB_8888)

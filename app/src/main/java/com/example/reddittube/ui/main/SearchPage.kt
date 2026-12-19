@@ -4,6 +4,7 @@ import com.lean.reddittube.ui.tv.isTvMode
 import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,6 +30,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.unit.Velocity
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
@@ -192,11 +196,24 @@ fun SearchPage(
     LaunchedEffect(selectedTab, searchQuery) { headerOffsetPx = 0f }
     val headerHidden by remember { derivedStateOf { headerHeightPx > 0 && headerOffsetPx <= -headerHeightPx / 2f } }
     LaunchedEffect(headerHidden) { onScrollDirection(headerHidden) }
+    val headerScope = rememberCoroutineScope()
+    var settleJob by remember { mutableStateOf<Job?>(null) }
     val headerScrollConnection = remember {
         object : NestedScrollConnection {
+            // On release the header settles fully hidden or fully shown, never half way
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                val hide = if (available.y != 0f) available.y < 0f else headerOffsetPx <= -headerHeightPx / 2f
+                val target = if (hide) -headerHeightPx.toFloat() else 0f
+                if (headerOffsetPx != target) settleJob = headerScope.launch {
+                    animate(headerOffsetPx, target, animationSpec = tween(320)) { v, _ -> headerOffsetPx = v }
+                }
+                return Velocity.Zero
+            }
+
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 // Flings keep the header where the finger left it
                 if (source != NestedScrollSource.UserInput) return Offset.Zero
+                settleJob?.cancel()
                 val next = (headerOffsetPx + available.y).coerceIn(-headerHeightPx.toFloat(), 0f)
                 val consumed = next - headerOffsetPx
                 headerOffsetPx = next
@@ -215,12 +232,12 @@ fun SearchPage(
     ) {
       Box(
           Modifier
+              .clipToBounds() // must come before layout, so it clips to the collapsed size
               .layout { measurable, constraints ->
                   val placeable = measurable.measure(constraints)
                   val offset = headerOffsetPx.roundToInt()
                   layout(placeable.width, (placeable.height + offset).coerceAtLeast(0)) { placeable.place(0, offset) }
               }
-              .clipToBounds()
       ) {
       Column(
           Modifier.onSizeChanged {

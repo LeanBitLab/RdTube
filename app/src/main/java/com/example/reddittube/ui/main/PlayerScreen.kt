@@ -22,7 +22,7 @@ import androidx.compose.runtime.setValue
 import com.lean.reddittube.data.RedditPost
 import com.lean.reddittube.ui.main.components.CommentsBottomSheet
 
-// ponytail: full-screen player launched from the browse grid — plays the chosen video on the existing player
+// full-screen player launched from the browse grid — plays the chosen video on the existing player
 @Composable
 fun PlayerScreen(
     viewModel: MainScreenViewModel,
@@ -37,7 +37,7 @@ fun PlayerScreen(
 
     var activeCommentPost by remember { mutableStateOf<RedditPost?>(null) }
 
-    // ponytail: pager must follow the live feed (explore/subscribed) so load-more actually grows it;
+    // pager must follow the live feed (explore/subscribed) so load-more actually grows it;
     // for history/liked ("other") it stays the opened snapshot
     val liveData: List<RedditPost> = when (feed) {
         "explore" -> (exploreState as? MainScreenUiState.Success)?.data ?: list

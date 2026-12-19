@@ -100,28 +100,29 @@ object TvPairing {
     /** TV side: accepts one valid session, then closes itself. [onSession] runs on a background thread. */
     class Server(private val key: ByteArray, private val onSession: (refreshToken: String, username: String) -> Unit) : Closeable {
         private val socket = ServerSocket(0)
+        private val used = java.util.concurrent.atomic.AtomicBoolean(false)
         val port: Int get() = socket.localPort
 
         fun start() {
             thread(isDaemon = true, name = "tv-pairing") {
                 try {
+                    // One thread per client, so a silent connection cannot hold up the real phone
                     while (true) {
                         val client = socket.accept()
-                        if (handle(client)) break
+                        thread(isDaemon = true, name = "tv-pairing-client") { if (handle(client)) close() }
                     }
                 } catch (e: IOException) {
-                    // closed by the screen, which is how this loop ends
-                } finally {
-                    close()
+                    // closed by the screen or after a session, which is how this loop ends
                 }
             }
         }
 
         private fun handle(client: Socket): Boolean = try {
             client.use { c ->
-                c.soTimeout = 10000
+                c.soTimeout = 3000
                 val parts = readLine(c)?.let { decrypt(key, it) }?.split("\n", limit = 2)
-                val ok = parts != null && parts.size == 2 && parts[0].isNotBlank()
+                // Only the first valid session counts, even if two phones race
+                val ok = parts != null && parts.size == 2 && parts[0].isNotBlank() && used.compareAndSet(false, true)
                 c.getOutputStream().apply { write((if (ok) "OK\n" else "ERR\n").toByteArray()); flush() }
                 if (ok) onSession(parts!![0], parts[1])
                 ok

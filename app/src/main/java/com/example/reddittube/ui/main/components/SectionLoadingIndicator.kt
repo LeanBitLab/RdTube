@@ -26,7 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lean.reddittube.theme.BrandRed
 
-// ponytail: reusable animated "loading next section" indicator (bouncing dots + optional label)
+// reusable animated "loading next section" indicator (bouncing dots + optional label)
 @Composable
 fun SectionLoadingIndicator(
     modifier: Modifier = Modifier,

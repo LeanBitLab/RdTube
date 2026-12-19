@@ -27,7 +27,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
-// ponytail: Simplified UI state container. Now manages separate states for Explore and Subscribed sections.
+// Simplified UI state container. Now manages separate states for Explore and Subscribed sections.
 @Immutable
 sealed interface MainScreenUiState {
     data object Loading : MainScreenUiState
@@ -35,7 +35,7 @@ sealed interface MainScreenUiState {
     data class Success(val data: List<RedditPost>, val isLoadingMore: Boolean = false) : MainScreenUiState
 }
 
-// ponytail: sort options for Reddit feed
+// sort options for Reddit feed
 enum class SortOption(val value: String, val label: String, val description: String) {
     HOT("hot", "Hot", "Trending videos right now"),
     NEW("new", "New", "Latest uploaded video clips"),
@@ -111,7 +111,7 @@ class MainScreenViewModel(
     private var currentInSubredditSearchTarget: String = ""
     private val inSubredditSearchCache = lruMap<String, PagedVideoCache>(SEARCH_CACHE_MAX)
 
-    // ponytail: list + index opened from the browse/home grid, played by PlayerScreen
+    // list + index opened from the browse/home grid, played by PlayerScreen
     private val _playerList = MutableStateFlow<List<RedditPost>>(emptyList())
     val playerList: StateFlow<List<RedditPost>> = _playerList.asStateFlow()
     var playerStartIndex = 0
@@ -169,7 +169,7 @@ class MainScreenViewModel(
     val watchedHistoryFlow: StateFlow<List<RedditPost>> = _watchedHistoryFlow.asStateFlow()
 
     init {
-        // ponytail: trim to cap on load and prune any orphaned post/title entries
+        // trim to cap on load and prune any orphaned post/title entries
         if (watchedOrder.size > WATCHED_CAP) {
             val trim = watchedOrder.size - WATCHED_CAP
             val removeIds = watchedOrder.take(trim)
@@ -182,7 +182,7 @@ class MainScreenViewModel(
         Log.i("WatchedVM", "loaded ${watchedIds.size} watched IDs")
     }
 
-    // ponytail: liked posts — same persistence pattern as watched; drives swipe-right + Liked panel
+    // liked posts — same persistence pattern as watched; drives swipe-right + Liked panel
     private val likedIdsSet = prefs.getStringSet("liked_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
     private val likedOrder: MutableList<String> = try {
         org.json.JSONArray(prefs.getString("liked_order", "[]") ?: "[]").let { arr ->
@@ -253,7 +253,7 @@ class MainScreenViewModel(
 
     private fun showError(e: Throwable) {
         val msg = e.message ?: "Unknown error"
-        // ponytail: show toast for rate limit so user knows to wait
+        // show toast for rate limit so user knows to wait
         if (e is RedditError.RateLimited) {
             Toast.makeText(dataRepository.getContext(), "Rate limited by Reddit. Wait ${e.message?.substringAfter("after ")?.trim()?.removeSuffix("s") ?: ""}s", Toast.LENGTH_LONG).show()
         }
