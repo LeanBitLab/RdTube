@@ -33,6 +33,10 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -180,16 +184,22 @@ fun SearchPage(
         POPULAR_SUBREDDITS.filter { !currentSubscribed.contains(it.lowercase()) }
     }
 
-    // Auto-hide the search header (and the nav dock via onScrollDirection) while scrolling down
-    var headerVisible by remember { mutableStateOf(true) }
-    LaunchedEffect(selectedTab, searchQuery) { headerVisible = true }
-    LaunchedEffect(headerVisible) { onScrollDirection(!headerVisible) }
+    // The header (search bar, filter pill, tabs) collapses by exactly the distance the finger moves and
+    // takes that scroll with it, so the list never shifts under the finger. The nav dock hides with it.
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    var headerOffsetPx by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(selectedTab, searchQuery) { headerOffsetPx = 0f }
+    val headerHidden by remember { derivedStateOf { headerHeightPx > 0 && headerOffsetPx <= -headerHeightPx / 2f } }
+    LaunchedEffect(headerHidden) { onScrollDirection(headerHidden) }
     val headerScrollConnection = remember {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y < -6f) headerVisible = false
-                else if (available.y > 6f) headerVisible = true
-                return Offset.Zero
+                // Flings keep the header where the finger left it
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                val next = (headerOffsetPx + available.y).coerceIn(-headerHeightPx.toFloat(), 0f)
+                val consumed = next - headerOffsetPx
+                headerOffsetPx = next
+                return Offset(0f, consumed)
             }
         }
     }
@@ -202,12 +212,21 @@ fun SearchPage(
             .padding(top = TopBarHeight + 2.dp)
             .nestedScroll(headerScrollConnection)
     ) {
-      AnimatedVisibility(
-          visible = headerVisible,
-          enter = fadeIn(tween(180)) + expandVertically(tween(180)),
-          exit = fadeOut(tween(150)) + shrinkVertically(tween(150))
+      Box(
+          Modifier
+              .layout { measurable, constraints ->
+                  val placeable = measurable.measure(constraints)
+                  val offset = headerOffsetPx.roundToInt()
+                  layout(placeable.width, (placeable.height + offset).coerceAtLeast(0)) { placeable.place(0, offset) }
+              }
+              .clipToBounds()
       ) {
-      Column {
+      Column(
+          Modifier.onSizeChanged {
+              headerHeightPx = it.height
+              headerOffsetPx = headerOffsetPx.coerceIn(-it.height.toFloat(), 0f)
+          }
+      ) {
         // Top Distinctive Search Bar
         Surface(
             modifier = Modifier
