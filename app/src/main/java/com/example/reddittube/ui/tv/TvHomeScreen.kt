@@ -27,7 +27,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
-import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
@@ -67,7 +67,6 @@ import com.lean.reddittube.theme.SurfaceRaised
 import com.lean.reddittube.theme.TextMuted
 import com.lean.reddittube.theme.TextPrimary
 import com.lean.reddittube.theme.TextSecondary
-import com.lean.reddittube.ui.main.AboutPage
 import com.lean.reddittube.ui.main.LibraryPage
 import com.lean.reddittube.ui.main.MainScreenUiState
 import com.lean.reddittube.ui.main.MainScreenViewModel
@@ -84,7 +83,7 @@ private enum class TvTab(val label: String, val icon: ImageVector) {
     SUBSCRIBED("Subs", Icons.Filled.Subscriptions),
     SEARCH("Search", Icons.Filled.Search),
     LIBRARY("Library", Icons.Filled.VideoLibrary),
-    ABOUT("About", Icons.Filled.Info)
+    SETTINGS("Settings", Icons.Filled.Settings)
 }
 
 /**
@@ -150,7 +149,7 @@ fun TvHomeScreen(
         Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
             when (TvTab.entries[page]) {
                 TvTab.EXPLORE -> TvFeedGrid(
-                    title = if (customExplore) "r/${viewModel.exploreQuery}" else "Explore",
+                    title = if (customExplore) "r/${viewModel.exploreQuery}" else "",
                     state = exploreState,
                     onClick = { list, i -> openPlayer(list, i, "explore") },
                     onHide = viewModel::hidePost,
@@ -159,7 +158,7 @@ fun TvHomeScreen(
                     onSort = { showSort = true }
                 )
                 TvTab.SUBSCRIBED -> TvFeedGrid(
-                    title = "Subscriptions",
+                    title = "",
                     state = subscribedState,
                     onClick = { list, i -> openPlayer(list, i, "subscribed") },
                     onHide = viewModel::hidePost,
@@ -196,7 +195,7 @@ fun TvHomeScreen(
                     onSubredditClick = { sub -> viewModel.refreshExplore(sub); page = TvTab.EXPLORE.ordinal },
                     onCommentClick = { commentPost = it }
                 )
-                TvTab.ABOUT -> AboutPage(modifier = Modifier.fillMaxSize())
+                TvTab.SETTINGS -> TvSettingsScreen(Modifier.fillMaxSize())
             }
         }
     }
@@ -243,7 +242,9 @@ private fun TvFeedGrid(
     val columns = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).getInt(PREF_TV_COLUMNS, DEFAULT_TV_COLUMNS) }
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 20.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            // The rail already names the tab: a heading shows only for a custom subreddit
+            if (title.isNotEmpty()) Text(title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.weight(1f))
             MinimalButton(onClick = onSort, label = "Sort") { Icon(Icons.Filled.Sort, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
             Spacer(Modifier.width(12.dp))
             MinimalButton(onClick = onRefresh, label = "Refresh") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }

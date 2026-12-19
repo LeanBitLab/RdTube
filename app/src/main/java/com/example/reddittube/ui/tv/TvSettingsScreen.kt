@@ -1,0 +1,174 @@
+package com.lean.reddittube.ui.tv
+
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lean.reddittube.BuildConfig
+import com.lean.reddittube.theme.SurfaceRaised
+import com.lean.reddittube.theme.TextMuted
+import com.lean.reddittube.theme.TextPrimary
+import com.lean.reddittube.theme.TextSecondary
+import com.lean.reddittube.ui.main.components.clearThumbnailCache
+import com.lean.reddittube.ui.main.components.clearThumbnailDiskCache
+
+private enum class SettingsGroup(val label: String) {
+    PLAYBACK("Playback"), FEED("Feed & Media"), STORAGE("Storage"), ABOUT("About")
+}
+
+/**
+ * Settings for a TV: categories on the left, large rows on the right, all driven by OK and the D-pad.
+ * Uses the same preference keys as the phone's About page; account, API keys and links are left to the phone.
+ */
+@Composable
+fun TvSettingsScreen(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
+    var group by rememberSaveable { mutableStateOf(SettingsGroup.PLAYBACK) }
+
+    Row(modifier.fillMaxSize().padding(horizontal = 28.dp, vertical = 20.dp)) {
+        Column(Modifier.width(260.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SettingsGroup.entries.forEach { g ->
+                Text(
+                    g.label,
+                    color = if (g == group) Color.White else TextSecondary,
+                    fontSize = 18.sp,
+                    fontWeight = if (g == group) FontWeight.Bold else FontWeight.Medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (g == group) Color.White.copy(alpha = 0.16f) else Color.Transparent)
+                        // Like the rail: moving the focus onto a category opens it
+                        .onFocusChanged { if (it.isFocused) group = g }
+                        .clickable { group = g }
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                )
+            }
+        }
+        Column(
+            Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            when (group) {
+                SettingsGroup.PLAYBACK -> {
+                    ToggleRow(prefs, "pref_default_unmuted", true, "Default Audio Unmuted", "Start video playback with sound unmuted")
+                    ToggleRow(prefs, "pref_auto_mute_nsfw", true, "Auto-Mute NSFW Videos", "Start 18+ videos muted")
+                    ToggleRow(prefs, "loop_video", true, "Default Video Looping", "Replay videos continuously")
+                    ToggleRow(prefs, "auto_next", false, "Auto-Next Video", "Advance to the next video when one ends")
+                }
+                SettingsGroup.FEED -> {
+                    var columns by remember { mutableStateOf(prefs.getInt(PREF_TV_COLUMNS, DEFAULT_TV_COLUMNS)) }
+                    ChoiceRow("Grid Columns", "Videos per row on the home screen", columns.toString()) {
+                        columns = if (columns >= 6) 3 else columns + 1
+                        prefs.edit().putInt(PREF_TV_COLUMNS, columns).apply()
+                    }
+                    ChoiceStringRow(prefs, "pref_thumbnail_quality", "High", listOf("High", "Balanced", "Data Saver"),
+                        "Thumbnail Resolution", "Quality of video previews", onChange = { clearThumbnailCache() })
+                    ChoiceStringRow(prefs, "pref_prefetch_depth", "Balanced (10)", listOf("Lite (5)", "Balanced (10)", "Max (20)"),
+                        "Feed Prefetch Depth", "Upcoming videos buffered in the background")
+                    ToggleRow(prefs, "pref_unrestricted_nsfw", true, "Unrestricted Content", "Allow unrestricted media in feeds")
+                }
+                SettingsGroup.STORAGE -> SettingRow("Clear Thumbnail Cache", "Free the preview images kept in memory and on storage", null) {
+                    clearThumbnailCache()
+                    clearThumbnailDiskCache(context)
+                    Toast.makeText(context, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
+                }
+                SettingsGroup.ABOUT -> {
+                    SettingRow("Version", "RdTube", "v${BuildConfig.VERSION_NAME}") {}
+                    SettingRow("Source", "github.com/LeanBitLab/RdTube", null) {}
+                }
+            }
+            Spacer(Modifier.padding(bottom = 12.dp))
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(prefs: android.content.SharedPreferences, key: String, default: Boolean, title: String, subtitle: String) {
+    var checked by remember { mutableStateOf(prefs.getBoolean(key, default)) }
+    SettingRow(title, subtitle, null, trailing = {
+        // The row handles OK, so the switch only shows the state
+        Switch(
+            checked = checked, onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.Black, checkedTrackColor = Color.White,
+                uncheckedThumbColor = Color(0xFFC0C0C0), uncheckedTrackColor = Color(0xFF262626), uncheckedBorderColor = Color.Transparent
+            )
+        )
+    }) {
+        checked = !checked
+        prefs.edit().putBoolean(key, checked).apply()
+    }
+}
+
+@Composable
+private fun ChoiceStringRow(
+    prefs: android.content.SharedPreferences, key: String, default: String, options: List<String>,
+    title: String, subtitle: String, onChange: () -> Unit = {}
+) {
+    var value by remember { mutableStateOf(prefs.getString(key, default) ?: default) }
+    ChoiceRow(title, subtitle, value) {
+        value = options[(options.indexOf(value) + 1) % options.size]
+        prefs.edit().putString(key, value).apply()
+        onChange()
+    }
+}
+
+/** A row whose value cycles to the next option on OK. */
+@Composable
+private fun ChoiceRow(title: String, subtitle: String, value: String, onCycle: () -> Unit) =
+    SettingRow(title, subtitle, value, onClick = onCycle)
+
+@Composable
+private fun SettingRow(
+    title: String, subtitle: String, value: String?,
+    trailing: @Composable (() -> Unit)? = null, onClick: () -> Unit
+) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(SurfaceRaised)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(title, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = TextMuted, fontSize = 13.sp)
+        }
+        if (value != null) Text(value, color = TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        trailing?.invoke()
+    }
+}
