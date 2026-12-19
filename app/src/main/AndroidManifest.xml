@@ -44,6 +44,13 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="rdtube" android:host="oauth" />
             </intent-filter>
+
+            <intent-filter android:label="RdTube TV pairing">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="rdtube" android:host="pair" />
+            </intent-filter>
         </activity>
     </application>
 

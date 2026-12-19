@@ -124,6 +124,8 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer.dash)
   implementation(libs.androidx.media3.exoplayer.hls)
   implementation(libs.androidx.media3.ui)
+  // QR code for pairing the TV with the phone
+  implementation(libs.zxing.core)
 
   // Baseline Profiles AOT runtime compiler
   implementation(libs.androidx.profileinstaller)

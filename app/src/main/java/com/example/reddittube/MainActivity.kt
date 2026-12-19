@@ -16,6 +16,9 @@ import androidx.lifecycle.lifecycleScope
 import com.lean.reddittube.theme.RdTubeTheme
 import com.lean.reddittube.ui.tv.PREF_FORCE_TV
 import com.lean.reddittube.utils.RedditOAuthHelper
+import com.lean.reddittube.utils.TvPairing
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -59,6 +62,10 @@ class MainActivity : ComponentActivity() {
 
     private fun handleIntent(intent: Intent?) {
         val uri: Uri = intent?.data ?: return
+        if (uri.scheme == "rdtube" && uri.host == "pair") {
+            handlePairLink(uri)
+            return
+        }
         val configuredUri = runCatching { Uri.parse(RedditOAuthHelper.getRedirectUri(this@MainActivity)) }.getOrNull()
         val isConfiguredMatch = configuredUri != null &&
             uri.scheme.equals(configuredUri.scheme, ignoreCase = true) &&
@@ -78,6 +85,35 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** A TV shows a QR code with this link; the phone offers to send it the Reddit login. */
+    private fun handlePairLink(uri: Uri) {
+        val host = uri.getQueryParameter("h")
+        val port = uri.getQueryParameter("p")?.toIntOrNull()
+        val key = TvPairing.unhex(uri.getQueryParameter("k") ?: "")
+        if (host == null || port == null || port !in 1024..65535 || key?.size != 16 || !TvPairing.isPrivateIpv4(host)) {
+            Toast.makeText(this, "Invalid TV pairing code", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val token = RedditOAuthHelper.getRefreshToken(this)
+        if (token == null) {
+            Toast.makeText(this, "Log in to Reddit in RdTube first, then scan again", Toast.LENGTH_LONG).show()
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Pair with TV")
+            .setMessage("Send your Reddit login to the TV at $host?")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Send") { _, _ ->
+                lifecycleScope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        TvPairing.send(host, port, key, token, RedditOAuthHelper.getUsername(this@MainActivity) ?: "")
+                    }
+                    Toast.makeText(this@MainActivity, if (ok) "TV connected" else "Could not reach the TV. Is it on the same Wi-Fi?", Toast.LENGTH_LONG).show()
+                }
+            }
+            .show()
     }
 
     override fun onStart() {

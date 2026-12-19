@@ -122,6 +122,21 @@ object RedditOAuthHelper {
         return !prefs.getString(KEY_USER_REFRESH_TOKEN, "").isNullOrEmpty()
     }
 
+    fun getRefreshToken(context: Context): String? {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getString(KEY_USER_REFRESH_TOKEN, null)?.takeIf { it.isNotEmpty() }
+    }
+
+    /** Stores a session received from another device; the access token is refreshed on next use. */
+    fun saveSession(context: Context, refreshToken: String, username: String) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_USER_REFRESH_TOKEN, refreshToken)
+            .putString(KEY_USERNAME, username)
+            .remove(KEY_USER_ACCESS_TOKEN)
+            .remove(KEY_USER_TOKEN_EXPIRES_AT)
+            .apply()
+    }
+
     fun getUsername(context: Context): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getString(KEY_USERNAME, null)

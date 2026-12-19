@@ -2,6 +2,7 @@ package com.lean.reddittube.ui.tv
 
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -22,6 +24,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,6 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.lean.reddittube.BuildConfig
 import com.lean.reddittube.theme.SurfaceRaised
 import com.lean.reddittube.utils.RedditOAuthHelper
+import com.lean.reddittube.utils.TvPairing
 import com.lean.reddittube.theme.TextMuted
 import com.lean.reddittube.theme.TextPrimary
 import com.lean.reddittube.theme.TextSecondary
@@ -205,6 +212,9 @@ private fun AccountRows(prefs: android.content.SharedPreferences) {
         "Reddit Account", "Unlocks unrestricted subreddits and media",
         if (loggedIn) "u/${username ?: "User"}" else "Not connected"
     ) {}
+    var pairing by remember { mutableStateOf(false) }
+    SettingRow("Pair with Phone", "Send the login from RdTube on your phone, no typing needed", null) { pairing = true }
+    if (pairing) PairingDialog(onDone = { pairing = false })
     if (loggedIn) {
         SettingRow("Log Out", "Remove this Reddit account from the app", null) {
             RedditOAuthHelper.logout(context)
@@ -219,4 +229,57 @@ private fun AccountRows(prefs: android.content.SharedPreferences) {
             }
         }
     }
+}
+
+/** Shows a QR code for the phone's camera and waits for the phone to send its Reddit login. */
+@Composable
+private fun PairingDialog(onDone: () -> Unit) {
+    val context = LocalContext.current
+    val onDoneNow by rememberUpdatedState(onDone)
+    val ip = remember { TvPairing.localIpv4() }
+    // The server and its key live only while the dialog is open
+    var qr by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    DisposableEffect(Unit) {
+        val key = TvPairing.newKey()
+        val server = if (ip == null) null else TvPairing.Server(key) { token, user ->
+            RedditOAuthHelper.saveSession(context, token, user)
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                Toast.makeText(context, "Connected as u/$user", Toast.LENGTH_LONG).show()
+                onDoneNow()
+            }
+        }
+        if (server != null) {
+            qr = qrBitmap(TvPairing.link(ip!!, server.port, key)).asImageBitmap()
+            server.start()
+        }
+        onDispose { server?.close() }
+    }
+    Dialog(onDismissRequest = onDone, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Row(
+            Modifier.clip(RoundedCornerShape(20.dp)).background(SurfaceRaised).padding(28.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            qr?.let {
+                Image(it, contentDescription = "Pairing QR code", filterQuality = androidx.compose.ui.graphics.FilterQuality.None, modifier = Modifier.size(260.dp))
+                Spacer(Modifier.width(28.dp))
+            }
+            Column(Modifier.width(320.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("Pair with your phone", color = TextPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                if (ip == null) {
+                    Text("Connect this TV to Wi-Fi or Ethernet first.", color = TextSecondary, fontSize = 15.sp)
+                } else {
+                    Text("1. Log in to Reddit in RdTube on your phone.", color = TextSecondary, fontSize = 15.sp)
+                    Text("2. Scan this code with the phone's camera and open the link.", color = TextSecondary, fontSize = 15.sp)
+                    Text("3. Tap Send. The phone must be on the same Wi-Fi.", color = TextSecondary, fontSize = 15.sp)
+                    Text("Waiting for the phone... Press Back to cancel.", color = TextMuted, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun qrBitmap(text: String, size: Int = 520): android.graphics.Bitmap {
+    val matrix = TvPairing.qrMatrix(text, size)
+    val pixels = IntArray(size * size) { i -> if (matrix[i % size, i / size]) android.graphics.Color.BLACK else android.graphics.Color.WHITE }
+    return android.graphics.Bitmap.createBitmap(pixels, size, size, android.graphics.Bitmap.Config.ARGB_8888)
 }
