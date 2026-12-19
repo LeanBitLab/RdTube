@@ -45,6 +45,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -96,6 +100,15 @@ fun TvHomeScreen(
     val likedIds by viewModel.likedIdsFlow.collectAsStateWithLifecycle()
 
     var page by rememberSaveable { mutableIntStateOf(0) }
+    // Nothing has focus when the screen opens, so the first D-pad press would do nothing
+    val firstRailFocus = remember { FocusRequester() }
+    val inputMode = LocalInputModeManager.current
+    // Clickable items can only take focus in keyboard input mode; a TV starts in it, a phone
+    // with a keyboard (the forced TV layout) has to be switched.
+    LaunchedEffect(Unit) {
+        inputMode.requestInputMode(InputMode.Keyboard)
+        firstRailFocus.requestFocus()
+    }
     var showSort by remember { mutableStateOf(false) }
     var commentPost by remember { mutableStateOf<RedditPost?>(null) }
 
@@ -124,7 +137,10 @@ fun TvHomeScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             TvTab.entries.forEach { tab ->
-                TvRailItem(tab, selected = page == tab.ordinal, onSelect = { page = tab.ordinal })
+                TvRailItem(
+                    tab, selected = page == tab.ordinal, onSelect = { page = tab.ordinal },
+                    modifier = if (tab.ordinal == 0) Modifier.focusRequester(firstRailFocus) else Modifier
+                )
             }
         }
 
@@ -193,9 +209,9 @@ fun TvHomeScreen(
 }
 
 @Composable
-private fun TvRailItem(tab: TvTab, selected: Boolean, onSelect: () -> Unit) {
+private fun TvRailItem(tab: TvTab, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             // Moving the focus onto a rail item opens its page, like a TV launcher
             .onFocusChanged { if (it.isFocused) onSelect() }
             .clip(RoundedCornerShape(16.dp))

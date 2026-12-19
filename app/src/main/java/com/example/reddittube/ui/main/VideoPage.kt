@@ -5,6 +5,8 @@ import android.Manifest
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.focusable
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -479,10 +481,19 @@ fun VideoPage(
 
     val isTv = remember { isTvMode(context) }
     val canvasFocus = remember { FocusRequester() }
+    var canvasHadFocus by remember(post.id) { mutableStateOf(false) }
     // The overlay is the control panel: while it shows, the D-pad moves between its buttons;
     // when it is hidden the keys drive playback. Back hides the panel before it leaves the player.
     BackHandler(enabled = isTv && isActive && showOverlay) { showOverlay = false }
-    LaunchedEffect(isActive, showOverlay) { if (isTv && isActive && !showOverlay) canvasFocus.requestFocus() }
+    // Focus the canvas when the page opens (nothing has focus yet) and again when the panel hides
+    val inputMode = LocalInputModeManager.current
+    LaunchedEffect(isActive, showOverlay) {
+        if (isTv && isActive && (!showOverlay || !canvasHadFocus)) {
+            inputMode.requestInputMode(InputMode.Keyboard)
+            canvasFocus.requestFocus()
+            canvasHadFocus = true
+        }
+    }
 
 Box(
         modifier = Modifier
