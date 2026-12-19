@@ -29,7 +29,8 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightNavigationBars = false
         }
 
-        handleIntent(intent)
+        // A recreated activity replays the old callback intent, whose one-time code is already used
+        if (savedInstanceState == null) handleIntent(intent)
 
         setContent {
             RdTubeTheme(darkTheme = true, dynamicColor = false) {
