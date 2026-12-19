@@ -19,7 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-// ponytail: Minimal action button used in the quick actions row
+// Minimal action button used in the quick actions row
 @Composable
 fun MinimalButton(
     onClick: () -> Unit,

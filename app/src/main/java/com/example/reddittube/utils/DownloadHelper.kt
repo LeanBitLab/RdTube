@@ -23,7 +23,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSpec
 import com.lean.reddittube.util.MediaCacheManager
 
-// ponytail: Simplified media downloader and muxer using entirely native platform APIs and Media3 CacheDataSource.
+// Simplified media downloader and muxer using entirely native platform APIs and Media3 CacheDataSource.
 @OptIn(UnstableApi::class)
 object DownloadHelper {
 
@@ -40,6 +40,7 @@ object DownloadHelper {
             var tempAudioFile: File? = null
             var tempOutputFile: File? = null
             var pendingUri: android.net.Uri? = null
+            var audioFailed = false
             try {
                 onProgress("Downloading video...")
                 tempVideoFile = File(context.cacheDir, "temp_video_${System.currentTimeMillis()}.mp4")
@@ -61,11 +62,14 @@ object DownloadHelper {
                             
                             onProgress("Downloading audio...")
                             val audioFile = File(context.cacheDir, "temp_audio_${System.currentTimeMillis()}.mp4")
+                            tempAudioFile = audioFile // so a partial file is deleted in finally
                             downloadFile(context, audioUrl, audioFile)
-                            tempAudioFile = audioFile
                         }
                     } catch (e: Exception) {
                         Log.e("DownloadHelper", "Audio check failed, falling back to video-only: ${e.message}")
+                        tempAudioFile?.delete()
+                        tempAudioFile = null // never mux a partial track
+                        audioFailed = true
                     }
                 }
 
@@ -114,7 +118,7 @@ object DownloadHelper {
                     pendingUri = null
 
                     withContext(Dispatchers.Main) {
-                        onComplete(true, displayName)
+                        onComplete(true, if (audioFailed) "$displayName (without audio)" else displayName)
                     }
                 } else {
                     throw Exception("MediaStore insert failed")

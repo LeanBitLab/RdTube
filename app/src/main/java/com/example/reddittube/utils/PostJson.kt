@@ -3,7 +3,7 @@ package com.lean.reddittube.utils
 import com.lean.reddittube.data.RedditPost
 import org.json.JSONObject
 
-// ponytail: single source of truth for RedditPost <-> JSONObject (was duplicated in VM + HomeScreen)
+// single source of truth for RedditPost <-> JSONObject (was duplicated in VM + HomeScreen)
 fun RedditPost.toJson(): JSONObject = JSONObject().apply {
     put("id", id)
     put("title", title)

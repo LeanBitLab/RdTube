@@ -21,7 +21,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.concurrent.atomic.AtomicLong
 
-// ponytail: Simplified representation of Reddit posts containing video elements. Enforces OAuth.
+// Simplified representation of Reddit posts containing video elements. Enforces OAuth.
 @androidx.compose.runtime.Immutable
 data class RedditPost(
     val id: String,
@@ -63,7 +63,7 @@ data class RedditComment(
     val createdUtc: Long
 )
 
-// ponytail: Sealed error hierarchy for typed error handling
+// Sealed error hierarchy for typed error handling
 sealed class RedditError(message: String, cause: Throwable? = null) : Exception(message, cause) {
     class NetworkError(msg: String, cause: Throwable? = null) : RedditError(msg, cause)
     class RateLimited(retryAfter: Long) : RedditError("Rate limited by Reddit API. Retry after ${retryAfter}s")
@@ -88,7 +88,7 @@ interface DataRepository {
     fun saveAfterMap(map: Map<String, String?>, feed: String = "explore")
 }
 
-// ponytail: batch result plus per-subreddit cursors for infinite scroll
+// batch result plus per-subreddit cursors for infinite scroll
 data class FetchMoreResult(val posts: List<RedditPost>, val afterMap: Map<String, String?>)
 
 class DefaultDataRepository(private val context: Context) : DataRepository {
@@ -172,7 +172,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
                     throw RedditError.RateLimited(retryAfter)
                 }
 
-                // ponytail: non-200 non-429 → don't retry, caller handles
+                // non-200 non-429 → don't retry, caller handles
                 Log.w("RedditRepository", "HTTP $code for $urlStr")
                 return null
             } catch (e: RedditError.RateLimited) {
@@ -191,7 +191,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
 
     /**
      * Throttled HTTP request with 429 retry. Returns parsed JSONObject or null.
-     * ponytail: single choke point for all Reddit API calls
+     * single choke point for all Reddit API calls
      */
     private suspend fun performRequest(urlStr: String, token: String, timeout: Int = 15000): JSONObject? {
         val raw = performRawRequest(urlStr, token, timeout) ?: return null
@@ -453,7 +453,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         mergedList
     }
 
-    // ponytail: per-feed after cursors (explore + subscribed kept separate so a sub in both feeds doesn't clobber)
+    // per-feed after cursors (explore + subscribed kept separate so a sub in both feeds doesn't clobber)
     private val afterMaps = mutableMapOf<String, MutableMap<String, String?>>().apply {
         put("explore", mutableMapOf())
         put("subscribed", mutableMapOf())
@@ -636,7 +636,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             try {
                 val urlStr = "https://oauth.reddit.com/r/$subreddit/$sortPath.json?limit=50&raw_json=1&include_over_18=on$sortExtra" +
                     (if (after != null) "&after=$after" else "")
-                // ponytail: throttled request
+                // throttled request
                 val listing = parseListing(performRequest(urlStr, token) ?: break) ?: break
                 after = listing.after
                 list.addNew(listing.posts)
@@ -664,7 +664,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             }
         }
 
-        // ponytail: server-side video filtering for text-heavy subreddits
+        // server-side video filtering for text-heavy subreddits
         if (list.size < 8) {
             try {
                 val searchUrl = "https://oauth.reddit.com/r/$subreddit/search.json?q=site:v.redd.it&restrict_sr=1&sort=$sortPath&limit=50&raw_json=1&include_over_18=on$sortExtra"

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -45,6 +46,8 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.ui.main.components.CommentsBottomSheet
 import com.lean.reddittube.ui.main.components.SearchBottomSheet
 import com.lean.reddittube.ui.main.components.SectionLoadingIndicator
+import com.lean.reddittube.ui.main.components.SupportDialog
+import com.lean.reddittube.ui.main.components.shouldShowSupportDialog
 import com.lean.reddittube.ui.main.components.SortBottomSheet
 import com.lean.reddittube.ui.main.components.ThumbnailImage
 import com.lean.reddittube.utils.formatDuration
@@ -92,6 +95,9 @@ fun HomeScreen(
     var bottomBarVisible by remember { mutableStateOf(true) }
     var activeCommentPost by remember { mutableStateOf<RedditPost?>(null) }
     var showSortSheet by remember { mutableStateOf(false) }
+    var showSupportDialog by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (shouldShowSupportDialog(context)) showSupportDialog = true }
+    if (showSupportDialog) SupportDialog(onClose = { showSupportDialog = false })
     var lastBackPressTime by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
@@ -397,8 +403,8 @@ fun HomeScreen(
             // Ultra-Smooth, Minimalist Monochrome Floating Pill Navigation Dock
             AnimatedVisibility(
                 visible = bottomBarVisible || horizontalPagerState.currentPage == 3 || horizontalPagerState.currentPage == 4,
-                enter = slideInVertically(tween(180), initialOffsetY = { it * 2 }) + fadeIn(tween(150)),
-                exit = slideOutVertically(tween(150), targetOffsetY = { it * 2 }) + fadeOut(tween(120))
+                enter = slideInVertically(tween(320), initialOffsetY = { it * 2 }) + fadeIn(tween(280)),
+                exit = slideOutVertically(tween(320), targetOffsetY = { it * 2 }) + fadeOut(tween(250))
             ) {
                 FloatingPillNavBar(
                     selectedTab = NavTabItem.entries[horizontalPagerState.currentPage],
@@ -530,7 +536,7 @@ private fun FloatingPillNavBar(
     }
 }
 
-// ponytail: grid browse for a feed, with infinite scroll trigger
+// grid browse for a feed, with infinite scroll trigger
 @Composable
 private fun BrowseGrid(
     uiState: MainScreenUiState,
@@ -703,7 +709,7 @@ private fun BrowseGrid(
                             .fillMaxSize()
                             .statusBarsPadding()
                             .padding(top = TopBarHeight, bottom = 8.dp),
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 120.dp),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 2.dp, bottom = 120.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {

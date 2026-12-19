@@ -37,7 +37,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.lean.reddittube.data.RedditPost
 import kotlinx.coroutines.launch
 
-// ponytail: Vertical pager for video feed with player recycling and pull-to-refresh
+// Vertical pager for video feed with player recycling and pull-to-refresh
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VideoFeedContent(
@@ -150,7 +150,7 @@ fun VideoFeedContent(
         else -> 5
     }
 
-    // ponytail: trigger loadMore when user approaches end of feed
+    // trigger loadMore when user approaches end of feed
     val currentPage by remember { derivedStateOf { pagerState.currentPage } }
     LaunchedEffect(currentPage, distinctData.size, isLoadingMore) {
         if (currentPage >= (distinctData.size - prefetchThreshold).coerceAtLeast(0) && !isLoadingMore && distinctData.isNotEmpty()) {
@@ -158,7 +158,7 @@ fun VideoFeedContent(
         }
     }
 
-    // ponytail: player recycling — release players for pages far from current
+    // player recycling — release players for pages far from current
     val visibleRange = (currentPage - 2).coerceAtLeast(0)..(currentPage + 2).coerceAtMost(distinctData.size - 1)
 
     val pullToRefreshState = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
