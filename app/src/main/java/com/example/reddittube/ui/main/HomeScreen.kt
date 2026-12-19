@@ -1,5 +1,7 @@
 package com.lean.reddittube.ui.main
 
+import android.content.res.Configuration
+import androidx.compose.ui.platform.LocalConfiguration
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
@@ -695,7 +697,7 @@ private fun BrowseGrid(
                             }
                     }
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(1),
+                        columns = GridCells.Fixed(if (LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE) 3 else 1),
                         state = gridState,
                         modifier = Modifier
                             .fillMaxSize()
@@ -720,7 +722,7 @@ private fun BrowseGrid(
                             )
                         }
                         if (isLoadingMore) {
-                            item(span = { GridItemSpan(1) }, key = "loading_more_indicator") {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "loading_more_indicator") {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
