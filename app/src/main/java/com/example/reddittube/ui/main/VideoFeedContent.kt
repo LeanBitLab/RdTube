@@ -200,6 +200,8 @@ fun VideoFeedContent(
                             onLike = onLike,
                             onSwipeAdvance = onNext,
                             onNext = onNext,
+                            onPreviousVideo = { coroutineScope.launch { pagerState.animateScrollToPage((pageIndex - 1).coerceAtLeast(0)) } },
+                            onNextVideo = { coroutineScope.launch { pagerState.animateScrollToPage((pageIndex + 1).coerceAtMost(distinctData.lastIndex)) } },
                             onSubredditClick = onSubredditClick,
                             onCommentClick = onCommentClick,
                             onBack = onBack,

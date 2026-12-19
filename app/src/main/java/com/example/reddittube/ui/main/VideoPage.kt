@@ -2,6 +2,17 @@ package com.lean.reddittube.ui.main
 import com.lean.reddittube.theme.*
 
 import android.Manifest
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import com.lean.reddittube.ui.tv.isTvMode
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -110,6 +121,8 @@ fun VideoPage(
     onLike: (RedditPost) -> Unit = {},
     onSwipeAdvance: () -> Unit = {},
     onNext: () -> Unit = {},
+    onPreviousVideo: () -> Unit = {},
+    onNextVideo: () -> Unit = {},
     onSubredditClick: (String) -> Unit = {},
     isMuted: Boolean = false,
     onMuteChange: (Boolean) -> Unit = {},
@@ -412,6 +425,17 @@ fun VideoPage(
         }
     }
 
+    val seekBy: (Long) -> Unit = { deltaMs ->
+        val target = exoPlayer.currentPosition + deltaMs
+        exoPlayer.seekTo(if (deltaMs < 0) target.coerceAtLeast(0) else target.coerceAtMost(exoPlayer.duration.coerceAtLeast(0)))
+        seekFeedback = if (deltaMs < 0) "« 10s" else "10s »"
+        seekFeedbackJob?.cancel()
+        seekFeedbackJob = coroutineScope.launch {
+            delay(800)
+            seekFeedback = null
+        }
+    }
+
     // Overlay visibility (auto-hide)
     var showOverlay by remember { mutableStateOf(true) }
     var overlayJob by remember { mutableStateOf<Job?>(null) }
@@ -453,15 +477,47 @@ fun VideoPage(
         }
     }
 
+    val isTv = remember { isTvMode(context) }
+    val canvasFocus = remember { FocusRequester() }
+    // The overlay is the control panel: while it shows, the D-pad moves between its buttons;
+    // when it is hidden the keys drive playback. Back hides the panel before it leaves the player.
+    BackHandler(enabled = isTv && isActive && showOverlay) { showOverlay = false }
+    LaunchedEffect(isActive, showOverlay) { if (isTv && isActive && !showOverlay) canvasFocus.requestFocus() }
+
 Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
+            .onPreviewKeyEvent { event ->
+                if (event.type == KeyEventType.KeyDown && showOverlay) resetOverlayTimer(4000L)
+                false
+            }
     ) {
         // ExoPlayer canvas — tap toggles overlay (reveal never pauses; pause only on a visible-surface tap)
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .focusRequester(canvasFocus)
+                .focusable()
+                .onKeyEvent { event ->
+                    if (event.type != KeyEventType.KeyDown || showOverlay) return@onKeyEvent false
+                    when (event.key) {
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause -> {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else {
+                                if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0)
+                                exoPlayer.play()
+                            }
+                            showOverlay = true
+                            resetOverlayTimer(4000L)
+                            true
+                        }
+                        Key.DirectionLeft, Key.MediaRewind -> { seekBy(-10000L); true }
+                        Key.DirectionRight, Key.MediaFastForward -> { seekBy(10000L); true }
+                        Key.DirectionUp, Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
+                        Key.DirectionDown, Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
+                        else -> false
+                    }
+                }
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onDoubleTap = { offset ->
@@ -469,27 +525,9 @@ Box(
                             val isLeftThird = offset.x < width / 3f
                             val isRightThird = offset.x > (width * 2f / 3f)
                             val isHaptic = sharedPreferences.getBoolean("pref_haptic_feedback", true)
-                            if (isLeftThird) {
+                            if (isLeftThird || isRightThird) {
                                 if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val newPos = (exoPlayer.currentPosition - 10000).coerceAtLeast(0)
-                                exoPlayer.seekTo(newPos)
-                                seekFeedback = "« 10s"
-                                seekFeedbackJob?.cancel()
-                                seekFeedbackJob = coroutineScope.launch {
-                                    delay(800)
-                                    seekFeedback = null
-                                }
-                            } else if (isRightThird) {
-                                if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                val dur = exoPlayer.duration.coerceAtLeast(0)
-                                val newPos = (exoPlayer.currentPosition + 10000).coerceAtMost(dur)
-                                exoPlayer.seekTo(newPos)
-                                seekFeedback = "10s »"
-                                seekFeedbackJob?.cancel()
-                                seekFeedbackJob = coroutineScope.launch {
-                                    delay(800)
-                                    seekFeedback = null
-                                }
+                                seekBy(if (isLeftThird) -10000L else 10000L)
                             }
                         },
                         onTap = {
