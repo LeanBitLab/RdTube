@@ -36,14 +36,14 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• Share Button Fix: The player quick-action row no longer cuts off the share button on narrow screens
-• Search Auto-Hide: Search bar, tabs and nav dock hide while scrolling search results
-• Cleaner Player Controls: Center play/pause hides after 1.5s, progress bar stays for 4s
-• Faster Navigation: Much quicker back from the player and shorter animations app-wide
-• Search and Feed Stability: Fast typing keeps results, and stale responses no longer overwrite feeds
-• Safer Paging and Downloads: Fixed a feed cursor race, downloads clean up temp files and failed entries
-• Lower Memory Use: Capped saved feed caches, bounded in-memory caches, fewer duplicate requests
-• Smoother Gestures: History saves off the main thread, brightness gesture no longer writes every frame
+• Android TV Support: TV home with nav rail and card grid, D-pad player, TV settings
+• TV Login by QR: Pair a TV with your phone's Reddit login, or log in from TV settings
+• Quality and Download on TV: Pick quality and download straight from the remote
+• Landscape Grid: The phone feed shows 3 columns in landscape
+• Easier Gestures: Wider volume and brightness zones, inset from the screen edge
+• Gesture Scroll Fix: The pager no longer scrolls while you drag volume or brightness
+• Instant Play/Pause: The play and pause button updates without delay
+• Audit Fixes: Load-more cursors, Imgur images, hidden posts, auto backup and OAuth requests
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
