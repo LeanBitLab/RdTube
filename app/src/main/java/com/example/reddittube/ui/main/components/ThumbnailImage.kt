@@ -36,8 +36,14 @@ import androidx.compose.ui.unit.dp
 import com.lean.reddittube.utils.RedditOAuthHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import android.content.Context
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 
 // Adaptive Cache Engine with heap-aware dynamic sizing and time-decayed eviction score S(i)
 private val thumbCache = com.lean.reddittube.util.AdaptiveCacheEngine<String, Bitmap>(
@@ -46,6 +52,82 @@ private val thumbCache = com.lean.reddittube.util.AdaptiveCacheEngine<String, Bi
     memoryFraction = 0.15f,
     sizeEstimator = { bmp -> bmp.allocationByteCount.toLong().coerceAtLeast(1024L) }
 )
+
+// Few parallel downloads: a fast scroll over a grid would otherwise open one connection per cell
+private val thumbDownloads = Semaphore(6)
+private const val THUMB_DISK_CACHE_BYTES = 40L * 1024 * 1024
+private const val THUMB_MAX_BYTES = 4 * 1024 * 1024
+
+private fun thumbDiskFile(context: Context, url: String): File {
+    val name = MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+    return File(File(context.cacheDir, "thumbs").apply { mkdirs() }, name)
+}
+
+/** Thumbnail bytes from the disk cache, else downloaded and cached (blocking: call on IO). Null on failure. */
+private fun loadThumbBytes(context: Context, url: String): ByteArray? {
+    val file = thumbDiskFile(context, url)
+    if (file.exists()) {
+        file.setLastModified(System.currentTimeMillis())
+        return file.readBytes()
+    }
+    val conn = URL(url).openConnection() as HttpURLConnection
+    try {
+        conn.connectTimeout = 10000
+        conn.readTimeout = 10000
+        conn.setRequestProperty("User-Agent", RedditOAuthHelper.getUserAgent(context))
+        if (conn.responseCode != 200) return null
+        val bytes = conn.inputStream.use { it.readNBytesCapped(THUMB_MAX_BYTES) } ?: return null
+        // Write to a temp name first so a killed app never leaves a half-written thumbnail behind
+        val tmp = File(file.parentFile, file.name + ".tmp")
+        tmp.writeBytes(bytes)
+        if (!tmp.renameTo(file)) tmp.delete()
+        trimThumbDiskCache(file.parentFile)
+        return bytes
+    } finally {
+        conn.disconnect()
+    }
+}
+
+private fun java.io.InputStream.readNBytesCapped(max: Int): ByteArray? {
+    val out = java.io.ByteArrayOutputStream()
+    val buf = ByteArray(16 * 1024)
+    while (true) {
+        val n = read(buf)
+        if (n < 0) return out.toByteArray()
+        if (out.size() + n > max) return null
+        out.write(buf, 0, n)
+    }
+}
+
+private fun trimThumbDiskCache(dir: File?) {
+    val files = dir?.listFiles() ?: return
+    var total = files.sumOf { it.length() }
+    if (total <= THUMB_DISK_CACHE_BYTES) return
+    for (f in files.sortedBy { it.lastModified() }) {
+        if (total <= THUMB_DISK_CACHE_BYTES * 8 / 10) break
+        total -= f.length()
+        f.delete()
+    }
+}
+
+private fun decodeThumb(bytes: ByteArray, quality: String): Bitmap? {
+    val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    opts.inJustDecodeBounds = false
+    val targetRes = when (quality) {
+        "Balanced" -> 400f
+        "Data Saver" -> 240f
+        else -> 720f
+    }
+    opts.inPreferredConfig = if (quality == "High") Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+    opts.inSampleSize = (opts.outWidth / targetRes).coerceAtLeast(opts.outHeight / targetRes).toInt().coerceAtLeast(1)
+    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+}
+
+/** Removes the downloaded thumbnails kept on storage (the in-memory cache is cleared by [clearThumbnailCache]). */
+fun clearThumbnailDiskCache(context: Context) {
+    File(context.cacheDir, "thumbs").deleteRecursively()
+}
 
 fun clearThumbnailCache() {
     thumbCache.clear()
@@ -79,43 +161,16 @@ fun ThumbnailImage(url: String, contentDescription: String?, modifier: Modifier 
     LaunchedEffect(cacheKey) {
         if (url.isBlank()) { failed = true; return@LaunchedEffect }
         if (thumbCache.containsKey(cacheKey)) { bitmap = thumbCache[cacheKey]; return@LaunchedEffect }
-        runCatching {
-            withContext(Dispatchers.IO) {
-                val conn = URL(url).openConnection() as HttpURLConnection
-                try {
-                    conn.connectTimeout = 10000
-                    conn.readTimeout = 10000
-                    conn.setRequestProperty("User-Agent", RedditOAuthHelper.getUserAgent(context))
-                    conn.setRequestProperty("Connection", "keep-alive")
-                    if (conn.responseCode == 200) {
-                        val stream = if ("gzip".equals(conn.contentEncoding, ignoreCase = true)) {
-                            java.util.zip.GZIPInputStream(conn.inputStream)
-                        } else {
-                            conn.inputStream
-                        }
-                        val bytes = stream.readBytes()
-                        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                        opts.inJustDecodeBounds = false
-
-                        val targetRes = when (quality) {
-                            "High" -> 720f
-                            "Balanced" -> 400f
-                            "Data Saver" -> 240f
-                            else -> 720f
-                        }
-                        opts.inPreferredConfig = if (quality == "High") Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
-                        opts.inSampleSize = (opts.outWidth / targetRes).coerceAtLeast(opts.outHeight / targetRes)
-                            .toInt().coerceAtLeast(1)
-                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
-                    } else null
-                } finally {
-                    conn.disconnect()
-                }
+        val bmp = try {
+            thumbDownloads.withPermit {
+                withContext(Dispatchers.IO) { loadThumbBytes(context, url)?.let { decodeThumb(it, quality) } }
             }
-        }.onSuccess { bmp ->
-            if (bmp != null) { thumbCache.put(cacheKey, bmp); bitmap = bmp } else failed = true
-        }.onFailure { failed = true }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+        if (bmp != null) { thumbCache.put(cacheKey, bmp); bitmap = bmp } else failed = true
     }
 
     val currentBitmap = bitmap

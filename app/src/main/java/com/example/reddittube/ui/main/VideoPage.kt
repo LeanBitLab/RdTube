@@ -1,16 +1,22 @@
 package com.lean.reddittube.ui.main
 import com.lean.reddittube.theme.*
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.os.Build
 import android.media.AudioManager
 import android.net.Uri
 import android.provider.Settings
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -354,6 +360,30 @@ fun VideoPage(
 
     // Downloader status
     var downloadProgress by remember { mutableStateOf<String?>(null) }
+    val startDownload: () -> Unit = {
+        if (downloadProgress == null) {
+            coroutineScope.launch {
+                val dlUrl = com.lean.reddittube.utils.ExternalMediaResolver.getCachedRedgifsVideo(post.contentUrl.ifEmpty { post.videoUrl }) ?: post.fallbackUrl
+                DownloadHelper.downloadRedditVideo(
+                    context = context,
+                    fallbackUrl = dlUrl,
+                    dashUrl = if (com.lean.reddittube.utils.ExternalMediaResolver.isRedgifsUrl(post.contentUrl)) "" else post.dashUrl,
+                    title = post.title,
+                    onProgress = { text -> downloadProgress = text },
+                    onComplete = { success, result ->
+                        downloadProgress = null
+                        if (success) Toast.makeText(context, "Saved to Downloads: $result", Toast.LENGTH_LONG).show()
+                        else Toast.makeText(context, "Download failed: $result", Toast.LENGTH_LONG).show()
+                    }
+                )
+            }
+        }
+    }
+    // Android 9 and below cannot write to the shared Downloads folder without this permission
+    val storagePermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startDownload()
+        else Toast.makeText(context, "Storage permission is needed to save videos", Toast.LENGTH_LONG).show()
+    }
 
     val activity = context as? Activity
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -1152,22 +1182,12 @@ Box(
 // Download / Save
                     MinimalButton(
                         onClick = {
-                            if (downloadProgress == null) {
-                                coroutineScope.launch {
-                                    val dlUrl = com.lean.reddittube.utils.ExternalMediaResolver.getCachedRedgifsVideo(post.contentUrl.ifEmpty { post.videoUrl }) ?: post.fallbackUrl
-                                    DownloadHelper.downloadRedditVideo(
-                                        context = context,
-                                        fallbackUrl = dlUrl,
-                                        dashUrl = if (com.lean.reddittube.utils.ExternalMediaResolver.isRedgifsUrl(post.contentUrl)) "" else post.dashUrl,
-                                        title = post.title,
-                                        onProgress = { text -> downloadProgress = text },
-                                        onComplete = { success, result ->
-                                            downloadProgress = null
-                                            if (success) Toast.makeText(context, "Saved to Downloads: $result", Toast.LENGTH_LONG).show()
-                                            else Toast.makeText(context, "Download failed: $result", Toast.LENGTH_LONG).show()
-                                        }
-                                    )
-                                }
+                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                storagePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                            } else {
+                                startDownload()
                             }
                         },
                         label = ""
