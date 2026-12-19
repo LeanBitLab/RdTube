@@ -17,6 +17,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.VerticalPager
+import com.lean.reddittube.ui.tv.isTvMode
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,7 +83,7 @@ fun VideoFeedContent(
             activity.window.attributes = lp
         }
         onDispose {
-            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (!isTvMode(context)) activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             activity?.window?.attributes?.let { lp ->
                 lp.screenBrightness = initialBrightness
                 activity.window.attributes = lp

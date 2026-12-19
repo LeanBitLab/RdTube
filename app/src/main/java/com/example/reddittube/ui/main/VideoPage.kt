@@ -137,6 +137,7 @@ fun VideoPage(
     val context = LocalContext.current
     val hapticFeedback = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
+    val isTv = remember { isTvMode(context) }
     val sharedPreferences = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
 
     // Onboarding, Seek Feedback & Refresh state
@@ -458,7 +459,8 @@ fun VideoPage(
 
     // Apply orientation on active video
     LaunchedEffect(isActive, isRotationLocked) {
-        if (isActive && activity != null) {
+        // A TV has a fixed landscape screen and no rotation sensor
+        if (!isTv && isActive && activity != null) {
             activity.requestedOrientation = if (isRotationLocked) {
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             } else {
@@ -479,7 +481,6 @@ fun VideoPage(
         }
     }
 
-    val isTv = remember { isTvMode(context) }
     val canvasFocus = remember { FocusRequester() }
     var canvasHadFocus by remember(post.id) { mutableStateOf(false) }
     // The overlay is the control panel: while it shows, the D-pad moves between its buttons;
@@ -1159,8 +1160,8 @@ Box(
                     ) {
                         Icon(Icons.Default.Settings, contentDescription = "Quality", tint = Color.White, modifier = Modifier.size(14.dp))
                     }
-// Rotation lock
-                    MinimalButton(
+// Rotation lock (not on a TV)
+                    if (!isTv) MinimalButton(
                         onClick = {
                             val nextLocked = !isRotationLocked
                             onRotationLockChange(nextLocked)
