@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -46,16 +47,21 @@ class TvPanelItem(
 
 /**
  * The TV player's controls: a column on the left like the home rail, opened by a long press on OK.
- * Up and Down move between rows, OK picks, Right or Back closes it.
+ * It opens with no row focused, so the key still held from the long press cannot pick anything. Up and Down
+ * still change video ([onPrevious], [onNext]); a fresh OK press enters the rows, then Up and Down move
+ * between them and OK picks. Right or Back closes it.
  */
 @Composable
-fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, modifier: Modifier = Modifier) {
-    val first = remember { FocusRequester() }
+fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, onPrevious: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier) {
+    val holder = remember { FocusRequester() }
+    val rows = remember(items.size) { List(items.size) { FocusRequester() } }
+    var holderFocused by remember { mutableStateOf(false) }
+    var okPressed by remember { mutableStateOf(false) } // a fresh OK down seen, so the long press' own key up is ignored
     val inputMode = LocalInputModeManager.current
     LaunchedEffect(Unit) {
         inputMode.requestInputMode(InputMode.Keyboard)
-        withFrameNanos { } // the rows are not in the focus tree until the panel has laid out
-        first.requestFocus()
+        withFrameNanos { } // focus targets are not in the focus tree until the panel has laid out
+        holder.requestFocus()
     }
     BackHandler(onBack = onClose)
     Column(
@@ -63,10 +69,25 @@ fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, modifier: Modif
             .fillMaxHeight()
             .width(300.dp)
             .background(SurfaceBar.copy(alpha = 0.96f))
+            .focusRequester(holder)
+            .onFocusChanged { holderFocused = it.isFocused }
+            .focusable()
             .onPreviewKeyEvent { e ->
-                val right = e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight
-                if (right) onClose()
-                right
+                val down = e.type == KeyEventType.KeyDown
+                when {
+                    down && e.key == Key.DirectionRight -> { onClose(); true }
+                    !holderFocused -> false
+                    // Nothing is picked until a row is focused: Up and Down change video, a fresh OK enters the list
+                    down && e.key == Key.DirectionDown -> { onNext(); true }
+                    down && e.key == Key.DirectionUp -> { onPrevious(); true }
+                    e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter -> {
+                        val n = e.nativeKeyEvent
+                        if (down) { if (n.repeatCount == 0 && !n.isLongPress) okPressed = true }
+                        else if (okPressed) { okPressed = false; rows.firstOrNull()?.requestFocus() }
+                        true
+                    }
+                    else -> true
+                }
             }
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 16.dp)
@@ -78,7 +99,7 @@ fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, modifier: Modif
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .then(if (i == 0) Modifier.focusRequester(first) else Modifier)
+                    .focusRequester(rows[i])
                     .onFocusChanged { focused = it.isFocused }
                     .clip(RoundedCornerShape(14.dp))
                     .then(if (focused) Modifier.border(BorderStroke(2.dp, Color.White), RoundedCornerShape(14.dp)) else Modifier)
