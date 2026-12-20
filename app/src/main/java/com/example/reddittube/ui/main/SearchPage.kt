@@ -601,8 +601,7 @@ fun SearchPage(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { handleSelectSubreddit(sub) },
+                                    .clip(RoundedCornerShape(14.dp)),
                                 shape = RoundedCornerShape(14.dp),
                                 color = if (isExactTyped) SearchCardHighlight else SearchCardBg
                             ) {
@@ -613,9 +612,11 @@ fun SearchPage(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    // The row and the subscribe button are siblings: a button nested in a clickable
+                                    // parent cannot be reached with the D-pad
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { handleSelectSubreddit(sub) }
                                     ) {
                                         Box(
                                             modifier = Modifier

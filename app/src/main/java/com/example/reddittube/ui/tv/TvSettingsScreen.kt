@@ -25,6 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -60,7 +63,7 @@ import com.lean.reddittube.ui.main.components.clearThumbnailCache
 import com.lean.reddittube.ui.main.components.clearThumbnailDiskCache
 
 private enum class SettingsGroup(val label: String) {
-    PLAYBACK("Playback"), FEED("Feed & Media"), ACCOUNT("Account"), STORAGE("Storage"), ABOUT("About")
+    PLAYBACK("Playback"), FEED("Feed & Media"), ACCOUNT("Account"), STORAGE("Storage"), UPDATES("Updates"), ABOUT("About")
 }
 
 /**
@@ -130,6 +133,7 @@ fun TvSettingsScreen(modifier: Modifier = Modifier) {
                     clearThumbnailDiskCache(context)
                     Toast.makeText(context, "Thumbnail cache cleared", Toast.LENGTH_SHORT).show()
                 }
+                SettingsGroup.UPDATES -> UpdateRows(prefs)
                 SettingsGroup.ABOUT -> {
                     SettingRow("Version", "RdTube", "v${BuildConfig.VERSION_NAME}") {}
                     SettingRow("Source", "github.com/LeanBitLab/RdTube", null) {}
@@ -139,6 +143,36 @@ fun TvSettingsScreen(modifier: Modifier = Modifier) {
             Spacer(Modifier.padding(bottom = 12.dp))
         }
     }
+}
+
+@Composable
+private fun UpdateRows(prefs: android.content.SharedPreferences) {
+    val context = LocalContext.current
+    val available by com.lean.reddittube.utils.AppUpdater.available.collectAsState()
+    var checking by remember { mutableStateOf(false) }
+    var showUpdate by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val update = available
+    if (update != null && showUpdate) com.lean.reddittube.ui.main.components.UpdateDialog(update, onClose = { showUpdate = false })
+    if (update != null) SettingRow("Update available", "RdTube ${update.version} is ready to install", "Install") { showUpdate = true }
+    SettingRow("Check for Updates", "Look for a newer version now", if (checking) "Checking..." else "v${BuildConfig.VERSION_NAME}") {
+        if (checking) return@SettingRow
+        checking = true
+        scope.launch {
+            try {
+                val found = com.lean.reddittube.utils.AppUpdater.check(context)
+                if (found == null) Toast.makeText(context, "You are on the latest version", Toast.LENGTH_SHORT).show() else showUpdate = true
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(context, "Could not check for updates", Toast.LENGTH_SHORT).show()
+            }
+            checking = false
+        }
+    }
+    ToggleRow(prefs, com.lean.reddittube.utils.AppUpdater.PREF_AUTO, true, "Auto-Check for Updates", "Look for a new version when the app starts")
+    ChoiceStringRow(prefs, com.lean.reddittube.utils.AppUpdater.PREF_FREQUENCY, com.lean.reddittube.utils.AppUpdater.DEFAULT_FREQUENCY,
+        com.lean.reddittube.utils.AppUpdater.frequencies, "Check Frequency", "How often the automatic check runs")
 }
 
 @Composable

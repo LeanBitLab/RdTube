@@ -94,6 +94,8 @@ fun AboutPage(
     var autoNextEnabled by remember { mutableStateOf(sharedPreferences.getBoolean("auto_next", false)) }
     var isLoopEnabled by remember { mutableStateOf(sharedPreferences.getBoolean("loop_video", true)) }
     var thumbnailQuality by remember { mutableStateOf(sharedPreferences.getString("pref_thumbnail_quality", "High") ?: "High") }
+    var autoUpdate by remember { mutableStateOf(sharedPreferences.getBoolean(com.lean.reddittube.utils.AppUpdater.PREF_AUTO, true)) }
+    var updateFrequency by remember { mutableStateOf(sharedPreferences.getString(com.lean.reddittube.utils.AppUpdater.PREF_FREQUENCY, com.lean.reddittube.utils.AppUpdater.DEFAULT_FREQUENCY) ?: com.lean.reddittube.utils.AppUpdater.DEFAULT_FREQUENCY) }
     var mediaMode by remember { mutableStateOf(com.lean.reddittube.data.MediaMode.get(context)) }
     var prefetchDepth by remember { mutableStateOf(sharedPreferences.getString("pref_prefetch_depth", "Balanced (10)") ?: "Balanced (10)") }
     var defaultAudioUnmuted by remember { mutableStateOf(sharedPreferences.getBoolean("pref_default_unmuted", true)) }
@@ -1073,7 +1075,44 @@ fun AboutPage(
                     }
                 }
 
-                // Manual update check (the automatic one runs once a day at launch)
+                PreferenceSwitchRow(
+                    title = "Auto-check for updates",
+                    subtitle = "Look for a new version when the app starts",
+                    checked = autoUpdate,
+                    onCheckedChange = { checked ->
+                        autoUpdate = checked
+                        sharedPreferences.edit().putBoolean(com.lean.reddittube.utils.AppUpdater.PREF_AUTO, checked).apply()
+                    }
+                )
+                if (autoUpdate) {
+                    Surface(shape = RoundedCornerShape(12.dp), color = SettingsSubCardBg, modifier = Modifier.fillMaxWidth()) {
+                        Row(Modifier.fillMaxWidth().padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            com.lean.reddittube.utils.AppUpdater.frequencies.forEach { f ->
+                                val isSelected = updateFrequency == f
+                                Surface(
+                                    onClick = {
+                                        updateFrequency = f
+                                        sharedPreferences.edit().putString(com.lean.reddittube.utils.AppUpdater.PREF_FREQUENCY, f).apply()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) Color.White else Color.Transparent,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = f,
+                                        color = if (isSelected) Color.Black else TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth(),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Manual update check
                 var updateInfo by remember { mutableStateOf<com.lean.reddittube.utils.AppUpdater.UpdateInfo?>(null) }
                 var checking by remember { mutableStateOf(false) }
                 val checkScope = rememberCoroutineScope()

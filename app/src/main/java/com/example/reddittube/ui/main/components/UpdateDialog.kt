@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -27,15 +28,14 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
-/** Runs the once-a-day check at launch and shows the update prompt when a newer release exists. */
+/** Runs the automatic check at launch (if the setting is on and due) and, on a phone, prompts when a newer release exists. */
 @Composable
-fun AutoUpdateCheck() {
+fun AutoUpdateCheck(showDialog: Boolean = true) {
     val context = LocalContext.current
-    var info by remember { mutableStateOf<AppUpdater.UpdateInfo?>(null) }
-    LaunchedEffect(Unit) {
-        if (AppUpdater.autoCheckDue(context)) info = runCatching { AppUpdater.check(context) }.getOrNull()
-    }
-    info?.let { UpdateDialog(it, onClose = { info = null }) }
+    val available by AppUpdater.available.collectAsState()
+    var dismissed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { AppUpdater.autoCheck(context) }
+    if (showDialog && !dismissed) available?.let { UpdateDialog(it, onClose = { dismissed = true }) }
 }
 
 @Composable
@@ -47,13 +47,9 @@ fun UpdateDialog(info: AppUpdater.UpdateInfo, onClose: () -> Unit) {
     val firstFocus = remember { FocusRequester() }
     val inputMode = LocalInputModeManager.current
     val tv = remember { isTvMode(context) }
-    LaunchedEffect(Unit) {
-        if (tv) {
-            inputMode.requestInputMode(InputMode.Keyboard)
-            withFrameNanos { }
-            firstFocus.requestFocus()
-        }
-    }
+    // Keyboard mode first; the button takes focus once it is laid out (a long notes text can delay that)
+    LaunchedEffect(Unit) { if (tv) inputMode.requestInputMode(InputMode.Keyboard) }
+    var focusRequested by remember { mutableStateOf(false) }
     fun start() {
         progress = 0f
         job = scope.launch {
@@ -88,7 +84,9 @@ fun UpdateDialog(info: AppUpdater.UpdateInfo, onClose: () -> Unit) {
             TextButton(
                 onClick = { if (progress == null) start() },
                 enabled = progress == null,
-                modifier = Modifier.focusRequester(firstFocus).focusRing()
+                modifier = Modifier.focusRequester(firstFocus).focusRing().onGloballyPositioned {
+                    if (tv && !focusRequested) { focusRequested = true; firstFocus.requestFocus() }
+                }
             ) { Text("Download & Install", color = TextPrimary, fontWeight = FontWeight.Bold) }
         },
         dismissButton = {
