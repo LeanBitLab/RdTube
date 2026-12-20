@@ -1,5 +1,7 @@
 package com.lean.reddittube.ui.main
 
+import com.lean.reddittube.theme.darkRingWhenFocused
+import com.lean.reddittube.ui.main.components.focusRing
 import com.lean.reddittube.ui.tv.isTvMode
 import android.widget.Toast
 import androidx.compose.foundation.background
@@ -85,7 +87,7 @@ fun LibraryPage(
                         onClick = { selectedSegment = segment },
                         shape = RoundedCornerShape(12.dp),
                         color = if (isSelected) Color.White else Color.Transparent,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).focusRing(12.dp).darkRingWhenFocused(isSelected, 12.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 8.dp),
@@ -287,16 +289,23 @@ fun LibraryPage(
                         }
                     }
                 } else {
+                    val tv = isTvMode(LocalContext.current)
                     LazyVerticalGrid(
-                        columns = GridCells.Fixed(1),
+                        // Same cards and column count as the TV home grid; a card is a single D-pad target
+                        columns = GridCells.Fixed(if (tv) com.lean.reddittube.ui.tv.tvColumns(LocalContext.current) else 1),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 90.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 0.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 10.dp)
                     ) {
                         itemsIndexed(currentVideoList, key = { index, post -> "${post.id}_$index" }) { index, post ->
-                            VideoCard(
+                            if (tv) com.lean.reddittube.ui.tv.TvVideoCard(
+                                post,
+                                onClick = { onItemClick(currentVideoList, index) },
+                                onHide = { viewModel.hidePost(post) }
+                            ) else VideoCard(
                                 post = post,
                                 isLiked = likedIds.contains(post.id),
                                 onLike = viewModel::toggleLike,
@@ -348,7 +357,8 @@ private fun GlassActionChip(
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(12.dp),
-        color = SurfacePill
+        color = SurfacePill,
+        modifier = Modifier.focusRing(12.dp)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),

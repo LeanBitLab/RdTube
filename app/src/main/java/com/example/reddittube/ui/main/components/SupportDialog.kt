@@ -57,11 +57,11 @@ fun shouldShowSupportDialog(context: Context): Boolean {
     )
 }
 
-/** White ring while D-pad focused; the default focus state layer is too faint on the dark dialog. */
-internal fun Modifier.focusRing(): Modifier = composed {
+/** White ring while D-pad focused; the default focus state layer is too faint on the dark dialog and on a Material Surface(onClick), which draws no ring of its own. */
+internal fun Modifier.focusRing(radius: androidx.compose.ui.unit.Dp = 14.dp): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     onFocusChanged { focused = it.isFocused }
-        .then(if (focused) Modifier.border(BorderStroke(2.dp, Color.White), RoundedCornerShape(14.dp)) else Modifier)
+        .then(if (focused) Modifier.border(BorderStroke(2.dp, Color.White), RoundedCornerShape(radius)) else Modifier)
 }
 
 @Composable
