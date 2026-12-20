@@ -330,7 +330,7 @@ internal fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: (() -> U
     Column(
         modifier = Modifier
             .onFocusChanged { focused = it.isFocused }
-            // Long-pressing OK hides the video, like the swipe on the phone
+            // Long-pressing OK hides the video, like a long press on a card on the phone
             .combinedClickable(onClick = onClick, onLongClick = onHide)
             .clip(RoundedCornerShape(12.dp))
             .background(SurfaceRaised)

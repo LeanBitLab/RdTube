@@ -55,7 +55,7 @@ class TvPanelItem(
 fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, onPrevious: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier) {
     val holder = remember { FocusRequester() }
     val rows = remember(items.size) { List(items.size) { FocusRequester() } }
-    var holderFocused by remember { mutableStateOf(false) }
+    var rowFocused by remember { mutableStateOf(false) } // a row has focus: it handles Up, Down and OK itself
     var okPressed by remember { mutableStateOf(false) } // a fresh OK down seen, so the long press' own key up is ignored
     val inputMode = LocalInputModeManager.current
     LaunchedEffect(Unit) {
@@ -70,13 +70,13 @@ fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, onPrevious: () 
             .width(300.dp)
             .background(SurfaceBar.copy(alpha = 0.96f))
             .focusRequester(holder)
-            .onFocusChanged { holderFocused = it.isFocused }
+            .onFocusChanged { rowFocused = it.hasFocus && !it.isFocused }
             .focusable()
             .onPreviewKeyEvent { e ->
                 val down = e.type == KeyEventType.KeyDown
                 when {
                     down && e.key == Key.DirectionRight -> { onClose(); true }
-                    !holderFocused -> false
+                    rowFocused -> false
                     // Nothing is picked until a row is focused: Up and Down change video, a fresh OK enters the list
                     down && e.key == Key.DirectionDown -> { onNext(); true }
                     down && e.key == Key.DirectionUp -> { onPrevious(); true }
@@ -94,6 +94,14 @@ fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, onPrevious: () 
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
     ) {
+        // Nothing is focused yet: say how to get into the list (Up and Down change video here)
+        if (!rowFocused) {
+            Text(
+                "Press OK to choose an option\nUp / Down: previous / next video",
+                color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
         items.forEachIndexed { i, item ->
             var focused by remember { mutableStateOf(false) }
             Row(
