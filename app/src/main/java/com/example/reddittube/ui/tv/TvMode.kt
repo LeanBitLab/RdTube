@@ -12,5 +12,5 @@ const val DEFAULT_TV_COLUMNS = 4
 fun isTvMode(context: Context): Boolean {
     val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
     return uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
-        context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).getBoolean(PREF_FORCE_TV, false)
+        context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE).getBoolean(PREF_FORCE_TV, false)
 }

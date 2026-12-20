@@ -41,7 +41,7 @@ fun SearchBottomSheet(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
-    val sharedPreferences = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
+    val sharedPreferences = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE) }
     var searchQuery by remember { mutableStateOf("") }
 
     var recentSearches by remember {

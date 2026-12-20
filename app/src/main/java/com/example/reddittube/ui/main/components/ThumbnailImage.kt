@@ -143,7 +143,7 @@ fun ThumbnailImage(
     fullSize: Boolean = false
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val sharedPreferences = remember { context.getSharedPreferences("rdtube_prefs", android.content.Context.MODE_PRIVATE) }
+    val sharedPreferences = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, android.content.Context.MODE_PRIVATE) }
     var quality by remember {
         mutableStateOf(sharedPreferences.getString("pref_thumbnail_quality", "High") ?: "High")
     }

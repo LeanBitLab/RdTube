@@ -2,6 +2,7 @@ package com.lean.reddittube.utils
 
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import android.net.Uri
 import android.provider.Settings
 import androidx.core.content.FileProvider
@@ -27,6 +28,7 @@ object AppUpdater {
     const val PREF_AUTO = "pref_update_auto"
     const val PREF_FREQUENCY = "pref_update_frequency"
     private const val DAY_MS = 24L * 60 * 60 * 1000
+    private const val RETRY_MS = 6L * 60 * 60 * 1000
 
     /** How often the automatic check may run, in the order the settings cycle through them. */
     val frequencies = listOf("Daily", "Weekly", "Monthly")
@@ -86,13 +88,22 @@ object AppUpdater {
 
     /** Runs the check when the toggle is on and the chosen frequency has passed. */
     suspend fun autoCheck(context: Context) {
-        val prefs = context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE)
+        val prefs = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
         if (_available.value == null) restoreFound(prefs)
         val due = isDue(
             prefs.getBoolean(PREF_AUTO, true), prefs.getString(PREF_FREQUENCY, DEFAULT_FREQUENCY) ?: DEFAULT_FREQUENCY,
             prefs.getLong(PREF_LAST_CHECK, 0L), System.currentTimeMillis()
         )
-        if (due) runCatching { check(context) }
+        if (!due) return
+        try {
+            check(context)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("AppUpdater", "update check failed: ${e.message}")
+            // A success saves the time itself; after a failure (offline, GitHub rate limit) try again in a few hours, not on every launch
+            prefs.edit().putLong(PREF_LAST_CHECK, System.currentTimeMillis() - (intervalMs(prefs.getString(PREF_FREQUENCY, DEFAULT_FREQUENCY) ?: DEFAULT_FREQUENCY) - RETRY_MS)).apply()
+        }
     }
 
     /** The newer release, or null when up to date. Throws on a network or parse failure. */
@@ -102,10 +113,9 @@ object AppUpdater {
             conn.connectTimeout = 10_000; conn.readTimeout = 15_000
             conn.setRequestProperty("Accept", "application/vnd.github+json")
             val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).edit()
-                .putLong(PREF_LAST_CHECK, System.currentTimeMillis()).apply()
+            val prefs = context.getSharedPreferences(APP_PREFS, Context.MODE_PRIVATE)
+            prefs.edit().putLong(PREF_LAST_CHECK, System.currentTimeMillis()).apply()
             val tag = json.getString("tag_name")
-            val prefs = context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE)
             if (!isNewer(tag, BuildConfig.VERSION_NAME)) {
                 _available.value = null
                 prefs.edit().remove(PREF_FOUND).apply()

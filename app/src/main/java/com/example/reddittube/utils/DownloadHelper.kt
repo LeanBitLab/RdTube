@@ -53,8 +53,10 @@ object DownloadHelper {
                         val audioFileMatch = Regex("<BaseURL>([^<]*audio[^<]*)</BaseURL>", RegexOption.IGNORE_CASE).find(dashXml)
                         val audioFilename = audioFileMatch?.groupValues?.get(1)?.trim()
                         if (!audioFilename.isNullOrEmpty()) {
-                            val audioUrl = if (audioFilename.startsWith("http://") || audioFilename.startsWith("https://")) {
+                            val audioUrl = if (audioFilename.startsWith("https://")) {
                                 audioFilename
+                            } else if (audioFilename.contains("://")) {
+                                error("Audio link is not https") // caught below: falls back to video only
                             } else {
                                 val baseUrl = fallbackUrl.substringBeforeLast("/") + "/"
                                 baseUrl + audioFilename

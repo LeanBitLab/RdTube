@@ -119,7 +119,7 @@ fun SearchPage(
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
     val hapticFeedback = LocalHapticFeedback.current
-    val sharedPreferences = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
+    val sharedPreferences = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE) }
     
     var activeSubredditFilter by remember(currentSubreddit) { mutableStateOf(currentSubreddit) }
     var selectedTab by rememberSaveable { mutableStateOf(if (currentSubreddit != null) SearchTab.VIDEOS else SearchTab.SUBREDDITS) }

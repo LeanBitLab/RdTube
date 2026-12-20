@@ -128,7 +128,7 @@ class MainScreenViewModel(
 
     private val lastExploreRefreshTime = ConcurrentHashMap<String, Long>()
     private val lastSubscribedRefreshTime = ConcurrentHashMap<String, Long>()
-    private val prefs = dataRepository.getContext().getSharedPreferences("rdtube_prefs", android.content.Context.MODE_PRIVATE)
+    private val prefs = dataRepository.getContext().getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, android.content.Context.MODE_PRIVATE)
     private val _subscribedSubreddits = MutableStateFlow(
         prefs.getStringSet("subscriptions", setOf("funny", "videos"))!!
             .map { it.lowercase() }.toSet()

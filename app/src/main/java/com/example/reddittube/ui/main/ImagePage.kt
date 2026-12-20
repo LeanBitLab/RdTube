@@ -68,7 +68,7 @@ fun ImagePage(
     var showOverlay by remember { mutableStateOf(true) }
     val canvasFocus = remember { FocusRequester() }
     var showTvPanel by remember { mutableStateOf(false) }
-    var okLongHandled by remember { mutableStateOf(false) }
+    val okKey = remember { com.lean.reddittube.ui.tv.OkKeyTracker() }
     val inputMode = LocalInputModeManager.current
     // Same D-pad model as the video player: Up/Left and Down/Right change post, a long press on OK opens the panel
     LaunchedEffect(isActive, showOverlay, showTvPanel) {
@@ -94,10 +94,12 @@ fun ImagePage(
                 .onKeyEvent { e ->
                     val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
                     if (isTv && isOk) {
-                        if (e.type == KeyEventType.KeyDown) {
-                            if (e.nativeKeyEvent.repeatCount == 0) okLongHandled = false
-                            else if (!okLongHandled) { okLongHandled = true; showTvPanel = true }
-                        } else if (e.type == KeyEventType.KeyUp && !okLongHandled) showOverlay = !showOverlay
+                        val n = e.nativeKeyEvent
+                        when (okKey.onKey(e.type == KeyEventType.KeyDown, n.repeatCount, n.isLongPress)) {
+                            com.lean.reddittube.ui.tv.OkAction.OpenPanel -> showTvPanel = true
+                            com.lean.reddittube.ui.tv.OkAction.Tap -> showOverlay = !showOverlay
+                            com.lean.reddittube.ui.tv.OkAction.None -> {}
+                        }
                         return@onKeyEvent true
                     }
                     if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
