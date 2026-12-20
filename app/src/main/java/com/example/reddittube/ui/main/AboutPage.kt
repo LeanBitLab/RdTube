@@ -37,8 +37,11 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• TV Player: The options panel shows a hint on how to choose an option
-• TV Player: Up and Down change video whenever no option is focused
+• TV Rail: Stepping through the side rail is smoother
+• TV Search: Right from the rail lands on the search box
+• TV Tabs: Explore, Subs, Search and Library keep their place when you switch tabs
+• TV Player: Up and Down in the options panel choose options instead of changing video
+• TV Player: The options panel is drawn above the bottom controls
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
