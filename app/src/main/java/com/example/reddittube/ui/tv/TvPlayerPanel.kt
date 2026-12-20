@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -28,6 +29,7 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -47,17 +49,16 @@ class TvPanelItem(
 
 /**
  * The TV player's controls: a column on the left like the home rail, opened by a long press on OK.
- * It opens with no row focused, so the key still held from the long press cannot pick anything. Up and Down
- * still change video ([onPrevious], [onNext]); a fresh OK press enters the rows, then Up and Down move
- * between them and OK picks. Right or Back closes it.
+ * It opens with no row focused, so the key still held from the long press cannot pick anything. Down focuses
+ * the first row and Up the last one, then Up and Down move between rows and OK picks. Right or Back closes it.
  */
 @Composable
-fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, onPrevious: () -> Unit, onNext: () -> Unit, modifier: Modifier = Modifier) {
+fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, modifier: Modifier = Modifier) {
     val holder = remember { FocusRequester() }
     val rows = remember(items.size) { List(items.size) { FocusRequester() } }
     var rowFocused by remember { mutableStateOf(false) } // a row has focus: it handles Up, Down and OK itself
-    var okPressed by remember { mutableStateOf(false) } // a fresh OK down seen, so the long press' own key up is ignored
     val inputMode = LocalInputModeManager.current
+    val focusManager = LocalFocusManager.current
     LaunchedEffect(Unit) {
         inputMode.requestInputMode(InputMode.Keyboard)
         withFrameNanos { } // focus targets are not in the focus tree until the panel has laid out
@@ -76,16 +77,14 @@ fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, onPrevious: () 
                 val down = e.type == KeyEventType.KeyDown
                 when {
                     down && e.key == Key.DirectionRight -> { onClose(); true }
-                    rowFocused -> false
-                    // Nothing is picked until a row is focused: Up and Down change video, a fresh OK enters the list
-                    down && e.key == Key.DirectionDown -> { onNext(); true }
-                    down && e.key == Key.DirectionUp -> { onPrevious(); true }
-                    e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter -> {
-                        val n = e.nativeKeyEvent
-                        if (down) { if (n.repeatCount == 0 && !n.isLongPress) okPressed = true }
-                        else if (okPressed) { okPressed = false; rows.firstOrNull()?.requestFocus() }
-                        true
+                    // Moved here, not left to the default, so Up on the first row and Down on the last stay in the panel
+                    rowFocused && down && (e.key == Key.DirectionUp || e.key == Key.DirectionDown) -> {
+                        focusManager.moveFocus(if (e.key == Key.DirectionUp) FocusDirection.Up else FocusDirection.Down); true
                     }
+                    rowFocused -> false
+                    // Nothing is picked until a row is focused, so the OK still held from the long press is ignored
+                    down && e.key == Key.DirectionDown -> { rows.firstOrNull()?.requestFocus(); true }
+                    down && e.key == Key.DirectionUp -> { rows.lastOrNull()?.requestFocus(); true }
                     else -> true
                 }
             }
@@ -94,10 +93,10 @@ fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, onPrevious: () 
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
     ) {
-        // Nothing is focused yet: say how to get into the list (Up and Down change video here)
+        // Nothing is focused yet: say how to get into the list
         if (!rowFocused) {
             Text(
-                "Press OK to choose an option\nUp / Down: previous / next video",
+                "Press Up or Down to choose an option",
                 color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp,
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
             )

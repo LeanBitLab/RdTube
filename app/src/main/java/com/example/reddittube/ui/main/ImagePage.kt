@@ -184,8 +184,6 @@ fun ImagePage(
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide post", closeAfter = true) { onHide(post) }
                 ),
                 onClose = { showTvPanel = false },
-                onPrevious = { showTvPanel = false; onPreviousVideo() },
-                onNext = { showTvPanel = false; onNextVideo() },
                 modifier = Modifier.align(Alignment.CenterStart)
             )
         }
