@@ -65,7 +65,8 @@ jobs:
       # TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID. The script lives in LeanBitLab/LeanType (docs/scripts/telegram_post.py).
       # A failure here must not fail the release.
       - name: Post to Telegram
-        if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+        # Paused: remove "false &&" to post releases to Telegram again
+        if: false && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
         continue-on-error: true
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
