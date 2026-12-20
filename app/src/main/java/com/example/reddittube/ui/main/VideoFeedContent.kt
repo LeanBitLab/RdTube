@@ -188,7 +188,15 @@ fun VideoFeedContent(
                 Box(modifier = Modifier.fillMaxSize()) {
                     // Only keep composable alive if within visible range, else placeholder
                     if (pageIndex in visibleRange && pageIndex in distinctData.indices) {
-                        VideoPage(
+                        if (distinctData[pageIndex].isImage) ImagePage(
+                            post = distinctData[pageIndex],
+                            isActive = pagerState.currentPage == pageIndex,
+                            onPreviousVideo = { coroutineScope.launch { pagerState.animateScrollToPage((pageIndex - 1).coerceAtLeast(0)) } },
+                            onNextVideo = { coroutineScope.launch { pagerState.animateScrollToPage((pageIndex + 1).coerceAtMost(distinctData.lastIndex)) } },
+                            onCommentClick = onCommentClick,
+                            onSubredditClick = onSubredditClick,
+                            onBack = onBack
+                        ) else VideoPage(
                             post = distinctData[pageIndex],
                             isActive = pagerState.currentPage == pageIndex,
                             isMuted = isMuted,

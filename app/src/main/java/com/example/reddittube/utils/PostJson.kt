@@ -21,6 +21,7 @@ fun RedditPost.toJson(): JSONObject = JSONObject().apply {
     put("createdUtc", createdUtc)
     put("contentUrl", contentUrl)
     put("isGif", isGif)
+    put("imageUrl", imageUrl)
 }
 
 fun JSONObject.toRedditPost(): RedditPost = RedditPost(
@@ -39,5 +40,6 @@ fun JSONObject.toRedditPost(): RedditPost = RedditPost(
     duration = optInt("duration", 0),
     createdUtc = optLong("createdUtc", 0L),
     contentUrl = optString("contentUrl", ""),
-    isGif = optBoolean("isGif", false)
+    isGif = optBoolean("isGif", false),
+    imageUrl = optString("imageUrl", "")
 )

@@ -98,6 +98,7 @@ fun HomeScreen(
     var showSupportDialog by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (shouldShowSupportDialog(context)) showSupportDialog = true }
     if (showSupportDialog) SupportDialog(onClose = { showSupportDialog = false })
+    else com.lean.reddittube.ui.main.components.AutoUpdateCheck()
     var lastBackPressTime by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {

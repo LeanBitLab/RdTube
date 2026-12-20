@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -132,5 +133,53 @@ class DataRepositoryTest {
             assertNull(listing.after)
         }
         assertNull(repo().parseListing(JSONObject("""{"error":404}""")))
+    }
+}
+
+class MediaModeParseTest {
+    private fun repo(mode: String?): DefaultDataRepository {
+        val prefs = Mockito.mock(SharedPreferences::class.java)
+        Mockito.`when`(prefs.getBoolean(Mockito.eq("pref_unrestricted_nsfw"), Mockito.anyBoolean())).thenReturn(true)
+        Mockito.`when`(prefs.getString(Mockito.eq(MediaMode.PREF), Mockito.any())).thenReturn(mode)
+        val ctx = Mockito.mock(Context::class.java)
+        Mockito.`when`(ctx.getSharedPreferences(Mockito.any(), Mockito.anyInt())).thenReturn(prefs)
+        return DefaultDataRepository(ctx)
+    }
+
+    private val image = """{"id":"i1","title":"pic","subreddit":"pics","domain":"i.redd.it","post_hint":"image",
+        "url":"https://i.redd.it/big.jpg","preview":{"images":[{"source":{"url":"https://preview.redd.it/big.jpg?a=1&amp;b=2","width":4000,"height":3000},
+        "resolutions":[{"url":"https://preview.redd.it/s.jpg","width":320},{"url":"https://preview.redd.it/m.jpg?x=1&amp;y=2","width":960},{"url":"https://preview.redd.it/l.jpg","width":1920}]}]}}"""
+    private val gif = """{"id":"g1","title":"gif","subreddit":"gifs","domain":"i.imgur.com","url":"https://i.imgur.com/abc1234.gifv",
+        "preview":{"images":[{"source":{"url":"https://preview.redd.it/x.jpg"}}]}}"""
+
+    @Test fun `images only appear in All mode, at a screen-sized rendition`() {
+        assertNull(repo(null).parseRedditPost(JSONObject(image)))
+        assertNull(repo(MediaMode.VIDEOS).parseRedditPost(JSONObject(image)))
+        val post = repo(MediaMode.ALL).parseRedditPost(JSONObject(image))!!
+        assertEquals("https://preview.redd.it/m.jpg?x=1&y=2", post.imageUrl) // widest rendition <= 1080, entities decoded
+        assertEquals(true, post.isImage)
+        assertEquals("", post.videoUrl)
+    }
+
+    @Test fun `gifs are kept by default and dropped in Videos mode`() {
+        assertEquals("https://i.imgur.com/abc1234.mp4", repo(null).parseRedditPost(JSONObject(gif))?.videoUrl)
+        assertEquals(true, repo(MediaMode.GIFS).parseRedditPost(JSONObject(gif))?.isGif)
+        assertNull(repo(MediaMode.VIDEOS).parseRedditPost(JSONObject(gif)))
+        assertNotNull(repo(MediaMode.ALL).parseRedditPost(JSONObject(gif)))
+    }
+
+    @Test fun `galleries and animated gif files are never shown as stills`() {
+        assertNull(repo(MediaMode.ALL).parseRedditPost(JSONObject(image.replace("\"post_hint\"", "\"is_gallery\":true,\"post_hint\""))))
+        assertNull(repo(MediaMode.ALL).parseRedditPost(JSONObject(image.replace("big.jpg\",\"preview", "big.gif\",\"preview"))))
+    }
+
+    @Test fun `videos are unaffected by the mode`() {
+        val v = """{"id":"a1","title":"t","subreddit":"videos","is_video":true,"secure_media":{"reddit_video":{"fallback_url":"https://v.redd.it/x/DASH_720.mp4","duration":12}}}"""
+        MediaMode.options.forEach { assertNotNull(repo(it).parseRedditPost(JSONObject(v))) }
+    }
+
+    @Test fun `default mode keeps the old cache keys`() {
+        assertEquals("", MediaMode.cacheSuffix(MediaMode.GIFS))
+        assertNotEquals(MediaMode.cacheSuffix(MediaMode.VIDEOS), MediaMode.cacheSuffix(MediaMode.ALL))
     }
 }

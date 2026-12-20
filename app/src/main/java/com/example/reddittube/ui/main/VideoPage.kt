@@ -144,7 +144,7 @@ fun VideoPage(
     val sharedPreferences = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
 
     // Onboarding, Seek Feedback & Refresh state
-    var showOnboarding by remember { mutableStateOf(!sharedPreferences.getBoolean("has_seen_onboarding", false)) }
+    var showOnboarding by remember { mutableStateOf(!isTv && !sharedPreferences.getBoolean("has_seen_onboarding", false)) }
     var seekFeedback by remember { mutableStateOf<String?>(null) }
     var seekFeedbackJob by remember { mutableStateOf<Job?>(null) }
     var showRefreshingIndicator by remember { mutableStateOf(false) }
@@ -536,16 +536,20 @@ Box(
                             return@onKeyEvent true
                         }
                     }
-                    // Overlay visible: Down moves into the action buttons, other keys keep default handling
-                    if (showOverlay) {
-                        if (isTv && event.key == Key.DirectionDown) { actionsFocus.requestFocus(); return@onKeyEvent true }
-                        return@onKeyEvent false
-                    }
+                    // Same keys with the overlay up or down. On a TV the D-pad is spatial: Left/Right seek,
+                    // Down goes to the buttons (Prev/Next videos live there); on a phone keyboard Up/Down change video.
                     when (event.key) {
                         Key.DirectionLeft, Key.MediaRewind -> { seekBy(-10000L); true }
                         Key.DirectionRight, Key.MediaFastForward -> { seekBy(10000L); true }
-                        Key.DirectionUp, Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
-                        Key.DirectionDown, Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
+                        Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
+                        Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
+                        Key.DirectionUp -> if (isTv) false else { onPreviousVideo(); true }
+                        Key.DirectionDown -> {
+                            if (!isTv) onNextVideo()
+                            else if (showOverlay) actionsFocus.requestFocus()
+                            else { showOverlay = true; resetOverlayTimer(4000L) }
+                            true
+                        }
                         else -> false
                     }
                 }
@@ -1144,9 +1148,18 @@ Box(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Previous / next video: the D-pad has no vertical swipe, so a TV gets buttons.
+                    // Down from the video lands on Next, so Down + OK steps through the feed.
+                    if (isTv) {
+                        MinimalButton(onClick = onPreviousVideo, label = "Prev") {
+                            Icon(Icons.Default.SkipPrevious, contentDescription = "Previous video", tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
+                        MinimalButton(modifier = Modifier.focusRequester(actionsFocus), onClick = onNextVideo, label = "Next") {
+                            Icon(Icons.Default.SkipNext, contentDescription = "Next video", tint = Color.White, modifier = Modifier.size(14.dp))
+                        }
+                    }
                     // Comments button
                     MinimalButton(
-                        modifier = Modifier.focusRequester(actionsFocus),
                         onClick = {
                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                             onCommentClick(post)
