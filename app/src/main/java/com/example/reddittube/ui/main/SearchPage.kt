@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -102,6 +103,10 @@ enum class SearchVideoFilter(val sortParam: String, val label: String) {
 
 @Composable
 fun SearchPage(
+    /** False while the page is kept but hidden (TV), so its Back handler does not catch Back on another tab. */
+    backEnabled: Boolean = true,
+    /** Lets the TV layout send the focus to the search box when it enters the page from the rail. */
+    fieldFocus: androidx.compose.ui.focus.FocusRequester? = null,
     currentSubreddit: String? = null,
     currentSubscribed: Set<String>,
     onSubscribeToggle: (String) -> Unit,
@@ -147,7 +152,7 @@ fun SearchPage(
         )
     }
 
-    BackHandler(enabled = searchQuery.isNotBlank()) {
+    BackHandler(enabled = backEnabled && searchQuery.isNotBlank()) {
         searchQuery = ""
         if (selectedTab == SearchTab.SUBREDDITS) {
             onSearchQuery("", true)
@@ -353,7 +358,7 @@ fun SearchPage(
                     unfocusedTextColor = TextPrimary
                 ),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
+                modifier = Modifier.fillMaxWidth().then(if (fieldFocus != null) Modifier.focusRequester(fieldFocus) else Modifier).onPreviewKeyEvent { e ->
                     // After the keyboard is dismissed with Back the field keeps focus and swallows Down, trapping a remote
                     val down = e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown
                     if (down) focusManager.moveFocus(FocusDirection.Down)
