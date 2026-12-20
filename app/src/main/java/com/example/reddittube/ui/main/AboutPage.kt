@@ -37,10 +37,8 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• Background Playback: The video resumes when you return to the app, and a video you paused stays paused
-• TV Long Press: Long-press OK opens the player panel on remotes that send a single long-press event
-• Update Checks: A failed automatic check is tried again after a few hours, not on every launch
-• Downloads: Audio links must use https
+• TV Player Panel: Opens with no row focused, so the key still held from the long press cannot pick anything
+• TV Player Panel: Up and Down still change video, and a fresh OK press enters the list
 """"".trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
