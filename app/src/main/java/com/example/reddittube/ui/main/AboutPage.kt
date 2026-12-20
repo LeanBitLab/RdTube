@@ -37,9 +37,11 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• TV Player Panel: Opens with no row focused, so the key still held from the long press cannot pick anything
-• TV Player Panel: Up and Down still change video, and a fresh OK press enters the list
-""""".trimIndent()
+• TV Comments: Comment rows take focus, so the list scrolls with a remote
+• TV Library and Search: Liked, History and video results use the same grid cards as the home grid
+• TV Focus: Tabs, chips and Load more buttons show a focus ring
+• TV Search: Down leaves the search field after the keyboard is closed with Back
+""".trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
 private val SettingsSubCardBg = Color(0xFF0C0C0C)
