@@ -37,13 +37,14 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• In-App Updates: Daily check and a Check for updates button, with in-app download and install
-• Media Types: Choose Videos, GIFs & Videos or All, which adds still images with an image page
-• TV Player: Prev and Next buttons, consistent D-pad keys, Down opens the controls
-• TV Side Rail: Icons only until focused, returns to the open tab
-• TV Grid: The focused card zoom no longer makes the grid scroll
-• Support Dialog: Shown once per update with no "Never show again", QR codes fit short screens
-• TV Gesture Guide: No longer shown on TV
+• TV Player Panel: Long-press OK opens a left panel with speed, quality, comments, like, subscribe, hide, mute, loop and auto-next
+• Update Settings: Auto-check toggle, check frequency and a Check for updates button, on phone and TV
+• TV Update Dot: A red dot on the Settings icon while an update is waiting
+• Update Dialog: Release notes show as plain text
+• TV Library and Search: Delete and subscribe buttons can now be selected with the remote
+• TV Player: Prev and Next buttons removed, Up and Down change video
+• TV Side Rail: Icons are centred in the collapsed rail
+• TV Grid: No zoom on the focused card, the outline is enough
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
