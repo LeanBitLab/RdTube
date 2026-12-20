@@ -11,7 +11,7 @@ object MediaMode {
     val options = listOf(VIDEOS, GIFS, ALL)
 
     fun get(context: Context): String {
-        val v = context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).getString(PREF, GIFS)
+        val v = context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE).getString(PREF, GIFS)
         return if (v in options) v!! else GIFS
     }
 

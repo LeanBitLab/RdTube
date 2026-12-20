@@ -49,7 +49,7 @@ internal fun supportDialogDue(shownVersion: Int, currentVersion: Int, firstInsta
     shownVersion != currentVersion && lastUpdate - firstInstall > UPDATE_GAP_MS
 
 fun shouldShowSupportDialog(context: Context): Boolean {
-    val prefs = context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE)
+    val prefs = context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE)
     val info = context.packageManager.getPackageInfo(context.packageName, 0)
     return supportDialogDue(
         prefs.getInt(PREF_VERSION, 0), BuildConfig.VERSION_CODE,
@@ -69,7 +69,7 @@ fun SupportDialog(onClose: () -> Unit) {
     val context = LocalContext.current
     val tv = isTvMode(context)
     val onDismiss = {
-        context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).edit().putInt(PREF_VERSION, BuildConfig.VERSION_CODE).apply()
+        context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE).edit().putInt(PREF_VERSION, BuildConfig.VERSION_CODE).apply()
         onClose()
     }
     val firstFocus = remember { FocusRequester() }

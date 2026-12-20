@@ -58,7 +58,7 @@ fun VideoFeedContent(
     onBack: (() -> Unit)? = null
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val sharedPreferences = remember { context.getSharedPreferences("rdtube_prefs", android.content.Context.MODE_PRIVATE) }
+    val sharedPreferences = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, android.content.Context.MODE_PRIVATE) }
     val defaultUnmuted = remember { sharedPreferences.getBoolean("pref_default_unmuted", true) }
 
     val distinctData = remember(data) { data.distinctBy { it.id } }

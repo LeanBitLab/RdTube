@@ -75,7 +75,7 @@ fun TvSettingsScreen(modifier: Modifier = Modifier) {
     var showSupport by remember { mutableStateOf(false) }
     if (showSupport) SupportDialog(onClose = { showSupport = false })
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
+    val prefs = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE) }
     var group by rememberSaveable { mutableStateOf(SettingsGroup.PLAYBACK) }
     val categoryFocus = remember { FocusRequester() }
 

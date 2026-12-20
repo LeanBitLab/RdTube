@@ -600,7 +600,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         }
 
         val isOver18 = childData.optBoolean("over_18", false) || targetData.optBoolean("over_18", false)
-        val nsfwAllowed = context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).getBoolean("pref_unrestricted_nsfw", true)
+        val nsfwAllowed = context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE).getBoolean("pref_unrestricted_nsfw", true)
         if (isOver18 && !nsfwAllowed) return null
 
         val createdUtc = (childData.optDouble("created_utc", 0.0)).toLong().let {

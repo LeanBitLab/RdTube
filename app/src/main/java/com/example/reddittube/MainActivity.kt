@@ -29,7 +29,7 @@ class MainActivity : ComponentActivity() {
 
         // Debug builds: `am start --ez force_tv true|false` flips the TV layout on a phone
         if (BuildConfig.DEBUG && intent.hasExtra("force_tv")) {
-            getSharedPreferences("rdtube_prefs", MODE_PRIVATE).edit()
+            getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, MODE_PRIVATE).edit()
                 .putBoolean(PREF_FORCE_TV, intent.getBooleanExtra("force_tv", false)).apply()
         }
 

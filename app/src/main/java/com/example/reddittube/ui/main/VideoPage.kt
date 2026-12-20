@@ -142,7 +142,7 @@ fun VideoPage(
     val hapticFeedback = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     val isTv = remember { isTvMode(context) }
-    val sharedPreferences = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE) }
+    val sharedPreferences = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE) }
 
     // Onboarding, Seek Feedback & Refresh state
     var showOnboarding by remember { mutableStateOf(!isTv && !sharedPreferences.getBoolean("has_seen_onboarding", false)) }
@@ -317,13 +317,15 @@ fun VideoPage(
             when (event) {
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP -> {
-                    wasPlayingBeforeBackground = exoPlayer.isPlaying || exoPlayer.playWhenReady
+                    // ON_PAUSE pauses the player, so ON_STOP must not overwrite what ON_PAUSE remembered
+                    if (exoPlayer.isPlaying || exoPlayer.playWhenReady) wasPlayingBeforeBackground = true
                     exoPlayer.pause()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     if (isActive && wasPlayingBeforeBackground) {
                         exoPlayer.play()
                     }
+                    wasPlayingBeforeBackground = false
                 }
                 else -> {}
             }
@@ -488,7 +490,7 @@ fun VideoPage(
 
     val canvasFocus = remember { FocusRequester() }
     var showTvPanel by remember { mutableStateOf(false) }
-    var okLongHandled by remember { mutableStateOf(false) }
+    val okKey = remember { com.lean.reddittube.ui.tv.OkKeyTracker() }
     val togglePlayPause: () -> Unit = {
         val ended = exoPlayer.playbackState == Player.STATE_ENDED
         if (exoPlayer.playWhenReady && !ended) exoPlayer.pause() else {
@@ -531,11 +533,11 @@ Box(
                     val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
                     // A long press on OK opens the controls panel; a short press (handled on key up) plays or pauses
                     if (isTv && isOk) {
-                        if (event.type == KeyEventType.KeyDown) {
-                            if (event.nativeKeyEvent.repeatCount == 0) okLongHandled = false
-                            else if (!okLongHandled) { okLongHandled = true; showTvPanel = true }
-                        } else if (event.type == KeyEventType.KeyUp && !okLongHandled) {
-                            togglePlayPause()
+                        val n = event.nativeKeyEvent
+                        when (okKey.onKey(event.type == KeyEventType.KeyDown, n.repeatCount, n.isLongPress)) {
+                            com.lean.reddittube.ui.tv.OkAction.OpenPanel -> showTvPanel = true
+                            com.lean.reddittube.ui.tv.OkAction.Tap -> togglePlayPause()
+                            com.lean.reddittube.ui.tv.OkAction.None -> {}
                         }
                         return@onKeyEvent true
                     }

@@ -272,7 +272,7 @@ private fun TvFeedGrid(
 ) {
     val context = LocalContext.current
     // Read when the grid enters composition, so a change made on the About page applies on return
-    val columns = remember { context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).getInt(PREF_TV_COLUMNS, DEFAULT_TV_COLUMNS) }
+    val columns = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE).getInt(PREF_TV_COLUMNS, DEFAULT_TV_COLUMNS) }
     Box(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp)) {
         when (state) {
             is MainScreenUiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color.White) }
