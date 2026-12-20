@@ -37,13 +37,13 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• Support Dialog: Shown once after an update, with QR codes on TV, plus a TV Settings entry
-• TV Resume Fix: OK and play/pause keys resume a paused video, Play and Pause keys added
-• Search Header: Hides fully when collapsed and settles on release, with a slower slide
-• Download Audio: Tells you when the audio track could not be saved, removes partial files
-• TV Pairing: One thread per connection, 3 s read timeout, only the first valid session is used
-• Pairing Warning: Continue only when pairing was started on your own TV
-• Feed Polish: Smaller top gap, 300 ms thumbnail fade, larger text on TV cards
+• In-App Updates: Daily check and a Check for updates button, with in-app download and install
+• Media Types: Choose Videos, GIFs & Videos or All, which adds still images with an image page
+• TV Player: Prev and Next buttons, consistent D-pad keys, Down opens the controls
+• TV Side Rail: Icons only until focused, returns to the open tab
+• TV Grid: The focused card zoom no longer makes the grid scroll
+• Support Dialog: Shown once per update with no "Never show again", QR codes fit short screens
+• TV Gesture Guide: No longer shown on TV
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
