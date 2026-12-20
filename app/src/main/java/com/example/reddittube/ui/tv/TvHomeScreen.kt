@@ -5,6 +5,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
+import kotlinx.coroutines.delay
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.focusProperties
@@ -45,6 +46,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -85,6 +88,10 @@ import com.lean.reddittube.utils.formatDuration
 import com.lean.reddittube.utils.formatScore
 
 private val RAIL_COLLAPSED = 80.dp
+/** How long rail focus must rest on a tab before its page opens. */
+private const val RAIL_SETTLE_MS = 150L
+// Settings is not kept: its pairing dialog must close when the tab is left
+private val KEPT_TABS = listOf(TvTab.EXPLORE, TvTab.SUBSCRIBED, TvTab.SEARCH, TvTab.LIBRARY).map { it.ordinal }
 private val RAIL_EXPANDED = 200.dp
 
 private enum class TvTab(val label: String, val icon: ImageVector) {
@@ -112,6 +119,13 @@ fun TvHomeScreen(
     val likedIds by viewModel.likedIdsFlow.collectAsStateWithLifecycle()
 
     var page by rememberSaveable { mutableIntStateOf(0) }
+    // The rail highlight follows focus at once; the page (heavy to compose) follows once focus rests, so
+    // stepping past Search or Library on the way to another tab never builds them
+    var railPage by remember { mutableIntStateOf(page) }
+    LaunchedEffect(page) { railPage = page }
+    LaunchedEffect(railPage) {
+        if (railPage != page) { delay(RAIL_SETTLE_MS); page = railPage }
+    }
     var showSupportDialog by rememberSaveable { mutableStateOf(false) }
     val appContext = LocalContext.current
     LaunchedEffect(Unit) { if (shouldShowSupportDialog(appContext)) showSupportDialog = true }
@@ -152,26 +166,45 @@ fun TvHomeScreen(
     // The rail floats over the content, so opening it never reflows the grid
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         Box(modifier = Modifier.fillMaxSize().padding(start = RAIL_COLLAPSED)) {
-            when (TvTab.entries[page]) {
-                TvTab.EXPLORE -> TvFeedGrid(
+            // A page stays composed once opened and is only hidden: coming back to it costs no rebuild and keeps
+            // its scroll position and typed text. Hidden, it takes no focus and draws nothing.
+            val keptGrids = remember { mutableStateListOf<Int>() }
+            LaunchedEffect(page) { if (page in KEPT_TABS && page !in keptGrids) keptGrids.add(page) }
+            @Composable
+            fun KeptGrid(tab: TvTab, content: @Composable (shown: Boolean) -> Unit) {
+                if (tab.ordinal != page && tab.ordinal !in keptGrids) return
+                val shown = tab.ordinal == page
+                Box(Modifier.fillMaxSize().then(if (shown) Modifier else Modifier.graphicsLayer { alpha = 0f }.focusProperties { canFocus = false; enter = { FocusRequester.Cancel } }.focusGroup())) { content(shown) }
+            }
+            KeptGrid(TvTab.EXPLORE) { shown ->
+                TvFeedGrid(
                     title = if (customExplore) "r/${viewModel.exploreQuery}" else "",
                     state = exploreState,
                     onClick = { list, i -> openPlayer(list, i, "explore") },
                     onHide = viewModel::hidePost,
                     onLoadMore = { viewModel.loadMore(true) },
                     onRefresh = { viewModel.refreshExplore(forceRefresh = true) },
-                    onSort = { showSort = true }
+                    onSort = { showSort = true },
+                    shown = shown
                 )
-                TvTab.SUBSCRIBED -> TvFeedGrid(
+            }
+            KeptGrid(TvTab.SUBSCRIBED) { shown ->
+                TvFeedGrid(
                     title = "",
                     state = subscribedState,
                     onClick = { list, i -> openPlayer(list, i, "subscribed") },
                     onHide = viewModel::hidePost,
                     onLoadMore = { viewModel.loadMore(false) },
                     onRefresh = { viewModel.refreshSubscribed(subscribed.sorted().joinToString("+"), forceRefresh = true) },
-                    onSort = { showSort = true }
+                    onSort = { showSort = true },
+                    shown = shown
                 )
-                TvTab.SEARCH -> SearchPage(
+            }
+            val searchField = remember { FocusRequester() }
+            KeptGrid(TvTab.SEARCH) { shown ->
+                // Right from the rail lands on the search box, not on whichever row is level with the rail tab
+                Box(Modifier.fillMaxSize().focusProperties { enter = { searchField } }.focusGroup()) {
+                SearchPage(
                     currentSubreddit = if (customExplore) viewModel.exploreQuery else null,
                     currentSubscribed = subscribed,
                     onSubscribeToggle = viewModel::toggleSubscription,
@@ -192,16 +225,21 @@ fun TvHomeScreen(
                     likedIds = likedIds,
                     onLike = viewModel::toggleLike,
                     onCommentClick = { commentPost = it },
+                    backEnabled = shown,
+                    fieldFocus = searchField,
                     modifier = Modifier.fillMaxSize()
                 )
-                TvTab.LIBRARY -> LibraryPage(
+                }
+            }
+            KeptGrid(TvTab.LIBRARY) { _ ->
+                LibraryPage(
                     viewModel = viewModel,
                     onItemClick = { list, i -> openPlayer(list, i, "other") },
                     onSubredditClick = { sub -> viewModel.refreshExplore(sub); page = TvTab.EXPLORE.ordinal },
                     onCommentClick = { commentPost = it }
                 )
-                TvTab.SETTINGS -> TvSettingsScreen(Modifier.fillMaxSize())
             }
+            if (page == TvTab.SETTINGS.ordinal) TvSettingsScreen(Modifier.fillMaxSize())
         }
 
         val railWidth by animateDpAsState(if (railFocused) RAIL_EXPANDED else RAIL_COLLAPSED, label = "TvRailWidth")
@@ -216,7 +254,8 @@ fun TvHomeScreen(
         ) {
             TvTab.entries.forEach { tab ->
                 TvRailItem(
-                    tab, selected = page == tab.ordinal, expanded = railFocused, badge = tab == TvTab.SETTINGS && updateAvailable != null, onSelect = { page = tab.ordinal },
+                    tab, selected = railPage == tab.ordinal, expanded = railFocused, badge = tab == TvTab.SETTINGS && updateAvailable != null,
+                    onFocus = { railPage = tab.ordinal }, onSelect = { railPage = tab.ordinal; page = tab.ordinal },
                     modifier = Modifier.focusRequester(railFocus[tab.ordinal])
                 )
             }
@@ -234,13 +273,13 @@ fun TvHomeScreen(
 }
 
 @Composable
-private fun TvRailItem(tab: TvTab, selected: Boolean, expanded: Boolean, badge: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
+private fun TvRailItem(tab: TvTab, selected: Boolean, expanded: Boolean, badge: Boolean, onFocus: () -> Unit, onSelect: () -> Unit, modifier: Modifier = Modifier) {
     val tint = if (selected) Color.White else TextSecondary
     Row(
         modifier = modifier
             .fillMaxWidth()
             // Moving the focus onto a rail item opens its page, like a TV launcher
-            .onFocusChanged { if (it.isFocused) onSelect() }
+            .onFocusChanged { if (it.isFocused) onFocus() }
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
             .combinedClickable(onClick = onSelect)
@@ -268,11 +307,12 @@ private fun TvFeedGrid(
     onHide: (RedditPost) -> Unit,
     onLoadMore: () -> Unit,
     onRefresh: () -> Unit,
-    onSort: () -> Unit
+    onSort: () -> Unit,
+    shown: Boolean
 ) {
     val context = LocalContext.current
-    // Read when the grid enters composition, so a change made on the About page applies on return
-    val columns = remember { tvColumns(context) }
+    // Read each time the grid is shown, so a column change made in Settings applies on return
+    val columns = remember(shown) { tvColumns(context) }
     Box(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp)) {
         when (state) {
             is MainScreenUiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color.White) }
@@ -282,7 +322,8 @@ private fun TvFeedGrid(
                 MinimalButton(onClick = onRefresh, label = "Retry") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
             }
             is MainScreenUiState.Success -> {
-                val gridState = rememberLazyGridState()
+                // New list for another subreddit starts at the top, although the grid stays composed
+                val gridState = key(title) { rememberLazyGridState() }
                 val nearEnd by remember {
                     derivedStateOf {
                         val total = gridState.layoutInfo.totalItemsCount
