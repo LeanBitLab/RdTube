@@ -1006,6 +1006,8 @@ Box(
                     }
                 ),
                 onClose = { showTvPanel = false },
+                onPrevious = { showTvPanel = false; onPreviousVideo() },
+                onNext = { showTvPanel = false; onNextVideo() },
                 modifier = Modifier.align(Alignment.CenterStart)
             )
         }
