@@ -37,15 +37,11 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• TV Player Panel: Long-press OK opens a left panel with speed, quality, comments, like, subscribe, hide, mute, loop and auto-next
-• Update Settings: Auto-check toggle, check frequency and a Check for updates button, on phone and TV
-• TV Update Dot: A red dot on the Settings icon while an update is waiting
-• Update Dialog: Release notes show as plain text
-• TV Library and Search: Delete and subscribe buttons can now be selected with the remote
-• TV Player: Prev and Next buttons removed, Up and Down change video
-• TV Side Rail: Icons are centred in the collapsed rail
-• TV Grid: No zoom on the focused card, the outline is enough
-""".trimIndent()
+• Background Playback: The video resumes when you return to the app, and a video you paused stays paused
+• TV Long Press: Long-press OK opens the player panel on remotes that send a single long-press event
+• Update Checks: A failed automatic check is tried again after a few hours, not on every launch
+• Downloads: Audio links must use https
+""""".trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
 private val SettingsSubCardBg = Color(0xFF0C0C0C)
