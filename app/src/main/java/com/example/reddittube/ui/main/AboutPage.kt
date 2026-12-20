@@ -37,10 +37,8 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• TV Comments: Comment rows take focus, so the list scrolls with a remote
-• TV Library and Search: Liked, History and video results use the same grid cards as the home grid
-• TV Focus: Tabs, chips and Load more buttons show a focus ring
-• TV Search: Down leaves the search field after the keyboard is closed with Back
+• TV Player: The options panel shows a hint on how to choose an option
+• TV Player: Up and Down change video whenever no option is focused
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
