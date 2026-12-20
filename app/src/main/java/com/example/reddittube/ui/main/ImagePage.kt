@@ -13,8 +13,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -56,6 +57,9 @@ fun ImagePage(
     onPreviousVideo: () -> Unit,
     onNextVideo: () -> Unit,
     onCommentClick: (RedditPost) -> Unit,
+    isLiked: Boolean,
+    onLike: (RedditPost) -> Unit,
+    onHide: (RedditPost) -> Unit,
     onSubredditClick: (String) -> Unit,
     onBack: (() -> Unit)?
 ) {
@@ -63,22 +67,23 @@ fun ImagePage(
     val isTv = remember { isTvMode(context) }
     var showOverlay by remember { mutableStateOf(true) }
     val canvasFocus = remember { FocusRequester() }
-    val buttonsFocus = remember { FocusRequester() }
+    var showTvPanel by remember { mutableStateOf(false) }
+    var okLongHandled by remember { mutableStateOf(false) }
     val inputMode = LocalInputModeManager.current
-    // Same D-pad model as the video page: Left/Right and the channel keys change post, Down goes to the buttons
-    LaunchedEffect(isActive, showOverlay) {
-        if (isTv && isActive && !showOverlay) {
+    // Same D-pad model as the video player: Up/Left and Down/Right change post, a long press on OK opens the panel
+    LaunchedEffect(isActive, showOverlay, showTvPanel) {
+        if (isTv && isActive && !showOverlay && !showTvPanel) {
             inputMode.requestInputMode(InputMode.Keyboard)
             canvasFocus.requestFocus()
         }
     }
-    LaunchedEffect(isActive) {
-        if (isTv && isActive) {
+    LaunchedEffect(isActive, showTvPanel) {
+        if (isTv && isActive && !showTvPanel) {
             inputMode.requestInputMode(InputMode.Keyboard)
             canvasFocus.requestFocus()
         }
     }
-    BackHandler(enabled = isTv && isActive && showOverlay) { showOverlay = false }
+    BackHandler(enabled = isTv && isActive && showOverlay && !showTvPanel) { showOverlay = false }
 
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         Box(
@@ -87,19 +92,19 @@ fun ImagePage(
                 .focusRequester(canvasFocus)
                 .focusable()
                 .onKeyEvent { e ->
+                    val isOk = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                    if (isTv && isOk) {
+                        if (e.type == KeyEventType.KeyDown) {
+                            if (e.nativeKeyEvent.repeatCount == 0) okLongHandled = false
+                            else if (!okLongHandled) { okLongHandled = true; showTvPanel = true }
+                        } else if (e.type == KeyEventType.KeyUp && !okLongHandled) showOverlay = !showOverlay
+                        return@onKeyEvent true
+                    }
                     if (e.type != KeyEventType.KeyDown) return@onKeyEvent false
                     when (e.key) {
-                        Key.DirectionLeft, Key.DirectionUp, Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> {
-                            if (e.key == Key.DirectionUp && isTv) false else { onPreviousVideo(); true }
-                        }
-                        Key.DirectionRight, Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
-                        Key.DirectionDown -> {
-                            if (!isTv) onNextVideo()
-                            else if (showOverlay) buttonsFocus.requestFocus()
-                            else showOverlay = true
-                            true
-                        }
-                        Key.DirectionCenter, Key.Enter -> { showOverlay = !showOverlay; true }
+                        Key.DirectionLeft, Key.DirectionUp, Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
+                        Key.DirectionRight, Key.DirectionDown, Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
+                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter -> { showOverlay = !showOverlay; true }
                         else -> false
                     }
                 }
@@ -147,23 +152,10 @@ fun ImagePage(
                     color = Color.White.copy(alpha = 0.7f), fontSize = 12.sp,
                     modifier = Modifier.clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onSubredditClick(post.subreddit) }
                 )
-                Row(
-                    Modifier.onKeyEvent { e ->
-                        val up = isTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp
-                        if (up) canvasFocus.requestFocus()
-                        up
-                    },
+                if (!isTv) Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (isTv) {
-                        MinimalButton(onClick = onPreviousVideo, label = "Prev") {
-                            Icon(Icons.Default.SkipPrevious, contentDescription = "Previous post", tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
-                        MinimalButton(modifier = Modifier.focusRequester(buttonsFocus), onClick = onNextVideo, label = "Next") {
-                            Icon(Icons.Default.SkipNext, contentDescription = "Next post", tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
-                    }
                     MinimalButton(onClick = { onCommentClick(post) }, label = if (post.numComments > 0) formatScore(post.numComments) else "") {
                         Icon(Icons.Default.ChatBubbleOutline, contentDescription = "Comments", tint = Color.White, modifier = Modifier.size(14.dp))
                     }
@@ -181,6 +173,17 @@ fun ImagePage(
                     }
                 }
             }
+        }
+        if (isTv && isActive && showTvPanel) {
+            com.lean.reddittube.ui.tv.TvPlayerPanel(
+                items = listOf(
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.ChatBubbleOutline, "Comments", if (post.numComments > 0) formatScore(post.numComments) else null, closeAfter = true) { onCommentClick(post) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "Like", if (isLiked) "On" else "Off") { onLike(post) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide post", closeAfter = true) { onHide(post) }
+                ),
+                onClose = { showTvPanel = false },
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
         }
     }
 }

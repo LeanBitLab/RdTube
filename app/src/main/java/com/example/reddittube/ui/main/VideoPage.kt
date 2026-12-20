@@ -123,6 +123,7 @@ fun VideoPage(
     onSubscribeToggle: (String) -> Unit = {},
     onRemoveVideo: (RedditPost) -> Unit = {},
     onLike: (RedditPost) -> Unit = {},
+    isLiked: Boolean = false,
     onSwipeAdvance: () -> Unit = {},
     onNext: () -> Unit = {},
     onPreviousVideo: () -> Unit = {},
@@ -486,15 +487,25 @@ fun VideoPage(
     }
 
     val canvasFocus = remember { FocusRequester() }
-    val actionsFocus = remember { FocusRequester() }
+    var showTvPanel by remember { mutableStateOf(false) }
+    var okLongHandled by remember { mutableStateOf(false) }
+    val togglePlayPause: () -> Unit = {
+        val ended = exoPlayer.playbackState == Player.STATE_ENDED
+        if (exoPlayer.playWhenReady && !ended) exoPlayer.pause() else {
+            if (ended) exoPlayer.seekTo(0)
+            exoPlayer.play()
+        }
+        showOverlay = true
+        resetOverlayTimer(4000L)
+    }
     var canvasHadFocus by remember(post.id) { mutableStateOf(false) }
     // The overlay is the control panel: while it shows, the D-pad moves between its buttons;
     // when it is hidden the keys drive playback. Back hides the panel before it leaves the player.
-    BackHandler(enabled = isTv && isActive && showOverlay) { showOverlay = false }
+    BackHandler(enabled = isTv && isActive && showOverlay && !showTvPanel) { showOverlay = false }
     // Focus the canvas when the page opens (nothing has focus yet) and again when the panel hides
     val inputMode = LocalInputModeManager.current
-    LaunchedEffect(isActive, showOverlay) {
-        if (isTv && isActive && (!showOverlay || !canvasHadFocus)) {
+    LaunchedEffect(isActive, showOverlay, showTvPanel) {
+        if (isTv && isActive && !showTvPanel && (!showOverlay || !canvasHadFocus)) {
             inputMode.requestInputMode(InputMode.Keyboard)
             canvasFocus.requestFocus()
             canvasHadFocus = true
@@ -517,6 +528,17 @@ Box(
                 .focusRequester(canvasFocus)
                 .focusable()
                 .onKeyEvent { event ->
+                    val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+                    // A long press on OK opens the controls panel; a short press (handled on key up) plays or pauses
+                    if (isTv && isOk) {
+                        if (event.type == KeyEventType.KeyDown) {
+                            if (event.nativeKeyEvent.repeatCount == 0) okLongHandled = false
+                            else if (!okLongHandled) { okLongHandled = true; showTvPanel = true }
+                        } else if (event.type == KeyEventType.KeyUp && !okLongHandled) {
+                            togglePlayPause()
+                        }
+                        return@onKeyEvent true
+                    }
                     if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
                     // Play/pause keys work with the overlay up or down (it stays up while paused)
                     when (event.key) {
@@ -536,20 +558,12 @@ Box(
                             return@onKeyEvent true
                         }
                     }
-                    // Same keys with the overlay up or down. On a TV the D-pad is spatial: Left/Right seek,
-                    // Down goes to the buttons (Prev/Next videos live there); on a phone keyboard Up/Down change video.
+                    // Same keys with the overlay up or down: Left/Right seek, Up/Down change video
                     when (event.key) {
                         Key.DirectionLeft, Key.MediaRewind -> { seekBy(-10000L); true }
                         Key.DirectionRight, Key.MediaFastForward -> { seekBy(10000L); true }
-                        Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
-                        Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
-                        Key.DirectionUp -> if (isTv) false else { onPreviousVideo(); true }
-                        Key.DirectionDown -> {
-                            if (!isTv) onNextVideo()
-                            else if (showOverlay) actionsFocus.requestFocus()
-                            else { showOverlay = true; resetOverlayTimer(4000L) }
-                            true
-                        }
+                        Key.DirectionUp, Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
+                        Key.DirectionDown, Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
                         else -> false
                     }
                 }
@@ -964,6 +978,36 @@ Box(
             }
         }
 
+        // TV controls: opened by a long press on OK, slides over the left edge like the home rail
+        if (isTv && isActive && showTvPanel) {
+            val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
+            val subbed = subscribedSet.contains(post.subreddit.lowercase())
+            fun onOff(b: Boolean) = if (b) "On" else "Off"
+            com.lean.reddittube.ui.tv.TvPlayerPanel(
+                items = listOf(
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Speed, "Speed", "${currentSpeed}x") {
+                        currentSpeed = speeds[(speeds.indexOfFirst { it >= currentSpeed - 0.01f }.coerceAtLeast(0) + 1) % speeds.size]
+                    },
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Settings, "Quality", currentQuality, closeAfter = true) { showQualitySheet = true },
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.ChatBubbleOutline, "Comments", if (post.numComments > 0) com.lean.reddittube.utils.formatScore(post.numComments) else null, closeAfter = true) { onCommentClick(post) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "Like", onOff(isLiked)) { onLike(post) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(if (subbed) Icons.Default.Check else Icons.Default.Add, "Subscribe", onOff(subbed)) { onSubscribeToggle(post.subreddit.lowercase()) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide video", closeAfter = true) { onRemoveVideo(post); onSwipeAdvance() },
+                    com.lean.reddittube.ui.tv.TvPanelItem(if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Mute", onOff(isMuted)) { onMuteChange(!isMuted) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Repeat, "Loop", onOff(isLoopEnabled)) {
+                        isLoopEnabled = !isLoopEnabled
+                        sharedPreferences.edit().putBoolean("loop_video", isLoopEnabled).apply()
+                    },
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.SkipNext, "Auto-next", onOff(autoNextEnabled)) {
+                        autoNextEnabled = !autoNextEnabled
+                        sharedPreferences.edit().putBoolean("auto_next", autoNextEnabled).apply()
+                    }
+                ),
+                onClose = { showTvPanel = false },
+                modifier = Modifier.align(Alignment.CenterStart)
+            )
+        }
+
         // First-run gesture onboarding overlay
         if (showOnboarding && isActive) {
             Box(
@@ -1136,28 +1180,14 @@ Box(
 
                 // Horizontal row of quick action buttons: scrolls when the 8 buttons
                 // are wider than the screen (narrow phones, large font or display size)
-                Row(
+                // A TV has no touch: its controls live in the long-press OK panel instead
+                if (!isTv) Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .onPreviewKeyEvent { e ->
-                            val up = isTv && e.type == KeyEventType.KeyDown && e.key == Key.DirectionUp
-                            if (up) canvasFocus.requestFocus()
-                            up
-                        }
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Previous / next video: the D-pad has no vertical swipe, so a TV gets buttons.
-                    // Down from the video lands on Next, so Down + OK steps through the feed.
-                    if (isTv) {
-                        MinimalButton(onClick = onPreviousVideo, label = "Prev") {
-                            Icon(Icons.Default.SkipPrevious, contentDescription = "Previous video", tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
-                        MinimalButton(modifier = Modifier.focusRequester(actionsFocus), onClick = onNextVideo, label = "Next") {
-                            Icon(Icons.Default.SkipNext, contentDescription = "Next video", tint = Color.White, modifier = Modifier.size(14.dp))
-                        }
-                    }
                     // Comments button
                     MinimalButton(
                         onClick = {

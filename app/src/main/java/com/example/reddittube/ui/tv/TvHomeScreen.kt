@@ -116,10 +116,11 @@ fun TvHomeScreen(
     val appContext = LocalContext.current
     LaunchedEffect(Unit) { if (shouldShowSupportDialog(appContext)) showSupportDialog = true }
     if (showSupportDialog) SupportDialog(onClose = { showSupportDialog = false })
-    else com.lean.reddittube.ui.main.components.AutoUpdateCheck()
+    else com.lean.reddittube.ui.main.components.AutoUpdateCheck(showDialog = false)
     // Nothing has focus when the screen opens, so the first D-pad press would do nothing
     val railFocus = remember { List(TvTab.entries.size) { FocusRequester() } }
     var railFocused by remember { mutableStateOf(false) }
+    val updateAvailable by com.lean.reddittube.utils.AppUpdater.available.collectAsStateWithLifecycle()
     val inputMode = LocalInputModeManager.current
     // Clickable items can only take focus in keyboard input mode; a TV starts in it, a phone
     // with a keyboard (the forced TV layout) has to be switched.
@@ -215,7 +216,7 @@ fun TvHomeScreen(
         ) {
             TvTab.entries.forEach { tab ->
                 TvRailItem(
-                    tab, selected = page == tab.ordinal, expanded = railFocused, onSelect = { page = tab.ordinal },
+                    tab, selected = page == tab.ordinal, expanded = railFocused, badge = tab == TvTab.SETTINGS && updateAvailable != null, onSelect = { page = tab.ordinal },
                     modifier = Modifier.focusRequester(railFocus[tab.ordinal])
                 )
             }
@@ -233,7 +234,7 @@ fun TvHomeScreen(
 }
 
 @Composable
-private fun TvRailItem(tab: TvTab, selected: Boolean, expanded: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
+private fun TvRailItem(tab: TvTab, selected: Boolean, expanded: Boolean, badge: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
     val tint = if (selected) Color.White else TextSecondary
     Row(
         modifier = modifier
@@ -244,9 +245,14 @@ private fun TvRailItem(tab: TvTab, selected: Boolean, expanded: Boolean, onSelec
             .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
             .combinedClickable(onClick = onSelect)
             .padding(vertical = 12.dp, horizontal = 12.dp),
+        // Icon-only rail: centre the icon so the highlight has equal margins on both sides
+        horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(tab.icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(28.dp))
+        Box {
+            Icon(tab.icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(28.dp))
+            if (badge) Box(Modifier.align(Alignment.TopEnd).size(10.dp).background(Color(0xFFE53935), androidx.compose.foundation.shape.CircleShape))
+        }
         if (expanded) {
             Spacer(Modifier.width(14.dp))
             Text(tab.label, color = tint, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
@@ -316,14 +322,11 @@ private fun TvFeedGrid(
 @Composable
 private fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "TvCardScale")
     Column(
         modifier = Modifier
             .onFocusChanged { focused = it.isFocused }
             // Long-pressing OK hides the video, like the swipe on the phone
             .combinedClickable(onClick = onClick, onLongClick = onHide)
-            // The zoom sits inside the focusable: a scaled focus box made the grid scroll to fit it
-            .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(12.dp))
             .background(SurfaceRaised)
     ) {

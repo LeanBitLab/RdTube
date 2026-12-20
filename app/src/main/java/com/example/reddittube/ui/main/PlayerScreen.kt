@@ -29,6 +29,7 @@ fun PlayerScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val likedIds by viewModel.likedIdsFlow.collectAsStateWithLifecycle()
     val list by viewModel.playerList.collectAsStateWithLifecycle()
     val exploreState by viewModel.exploreState.collectAsStateWithLifecycle()
     val subscribedState by viewModel.subscribedState.collectAsStateWithLifecycle()
@@ -61,6 +62,7 @@ fun PlayerScreen(
                 onSubscribeToggle = viewModel::toggleSubscription,
                 onRemoveVideo = { viewModel.markAsWatched(it) },
                 onLike = viewModel::toggleLike,
+                likedIds = likedIds,
                 onSubredditClick = { sub -> viewModel.refreshExplore(sub); onBack() },
                 onCommentClick = { activeCommentPost = it },
                 onLoadMore = { if (feed != "other") viewModel.loadMore(feed != "subscribed") },

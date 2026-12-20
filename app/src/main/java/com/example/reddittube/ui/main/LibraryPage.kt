@@ -185,8 +185,7 @@ fun LibraryPage(
                             Surface(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onSubredditClick(sub) },
+                                    .clip(RoundedCornerShape(14.dp)),
                                 shape = RoundedCornerShape(14.dp),
                                 color = SurfaceCard
                             ) {
@@ -197,7 +196,12 @@ fun LibraryPage(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // The row and the delete button are siblings: a button nested in a clickable
+                                    // parent cannot be reached with the D-pad
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).clickable { onSubredditClick(sub) }
+                                    ) {
                                         Box(
                                             modifier = Modifier
                                                 .size(36.dp)
