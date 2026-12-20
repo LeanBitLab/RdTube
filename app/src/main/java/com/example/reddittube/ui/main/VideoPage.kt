@@ -94,6 +94,7 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
@@ -1006,9 +1007,7 @@ Box(
                     }
                 ),
                 onClose = { showTvPanel = false },
-                onPrevious = { showTvPanel = false; onPreviousVideo() },
-                onNext = { showTvPanel = false; onNextVideo() },
-                modifier = Modifier.align(Alignment.CenterStart)
+                modifier = Modifier.align(Alignment.CenterStart).zIndex(10f) // above the bottom controls drawn later
             )
         }
 
