@@ -272,7 +272,7 @@ private fun TvFeedGrid(
 ) {
     val context = LocalContext.current
     // Read when the grid enters composition, so a change made on the About page applies on return
-    val columns = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE).getInt(PREF_TV_COLUMNS, DEFAULT_TV_COLUMNS) }
+    val columns = remember { tvColumns(context) }
     Box(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp)) {
         when (state) {
             is MainScreenUiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color.White) }
@@ -318,9 +318,14 @@ private fun TvFeedGrid(
     }
 }
 
+/** Grid columns chosen in TV settings; the Library and Search lists use the same count as the home grid. */
+internal fun tvColumns(context: Context): Int =
+    context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE).getInt(PREF_TV_COLUMNS, DEFAULT_TV_COLUMNS)
+
+/** The TV grid card. [onHide] (long-press OK) is optional: a list that cannot hide posts leaves it null. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: () -> Unit) {
+internal fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: (() -> Unit)? = null) {
     var focused by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier

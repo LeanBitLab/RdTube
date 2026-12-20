@@ -1,5 +1,7 @@
 package com.lean.reddittube.ui.main
 
+import com.lean.reddittube.theme.darkRingWhenFocused
+import com.lean.reddittube.ui.main.components.focusRing
 import com.lean.reddittube.ui.tv.isTvMode
 import android.content.Context
 import androidx.activity.compose.BackHandler
@@ -45,6 +47,12 @@ import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -345,7 +353,12 @@ fun SearchPage(
                     unfocusedTextColor = TextPrimary
                 ),
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth().onPreviewKeyEvent { e ->
+                    // After the keyboard is dismissed with Back the field keeps focus and swallows Down, trapping a remote
+                    val down = e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown
+                    if (down) focusManager.moveFocus(FocusDirection.Down)
+                    down
+                }
             )
         }
 
@@ -435,7 +448,7 @@ fun SearchPage(
                         onClick = { selectedTab = tab },
                         shape = RoundedCornerShape(11.dp),
                         color = if (isSelected) Color.White else Color.Transparent,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.weight(1f).focusRing(11.dp).darkRingWhenFocused(isSelected, 11.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 7.dp),
@@ -724,7 +737,7 @@ fun SearchPage(
                                             onClick = { onLoadMoreSubreddits() },
                                             shape = RoundedCornerShape(14.dp),
                                             color = SearchButtonBg,
-                                            modifier = Modifier.fillMaxWidth(0.7f)
+                                            modifier = Modifier.fillMaxWidth(0.7f).focusRing()
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(vertical = 11.dp, horizontal = 14.dp),
@@ -766,7 +779,8 @@ fun SearchPage(
                                             }
                                         },
                                         shape = RoundedCornerShape(12.dp),
-                                        color = if (isSelected) Color.White else SearchCardBg
+                                        color = if (isSelected) Color.White else SearchCardBg,
+                                        modifier = Modifier.focusRing(12.dp).darkRingWhenFocused(isSelected, 12.dp)
                                     ) {
                                         Text(
                                             text = filter.label,
@@ -888,7 +902,7 @@ fun SearchPage(
                                                         },
                                                         shape = RoundedCornerShape(12.dp),
                                                         color = SearchCardBg,
-                                                        modifier = Modifier.weight(1f)
+                                                        modifier = Modifier.weight(1f).focusRing(12.dp)
                                                     ) {
                                                         Row(
                                                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
@@ -1039,16 +1053,19 @@ fun SearchPage(
                                 }
                             }
 
+                            val tv = isTvMode(LocalContext.current)
+                            val tvCols = com.lean.reddittube.ui.tv.tvColumns(LocalContext.current)
                             LazyVerticalGrid(
                                 state = videoGridState,
-                                columns = GridCells.Fixed(1),
+                                columns = GridCells.Fixed(if (tv) tvCols else 1),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .weight(1f),
                                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 96.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 0.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (tv) 16.dp else 10.dp)
                             ) {
-                                item {
+                                item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                                     Text(
                                         text = "${videoSearchResults.size} Videos Found",
                                         color = TextSecondary,
@@ -1059,7 +1076,7 @@ fun SearchPage(
                                 }
 
                                 itemsIndexed(videoSearchResults, key = { index, post -> "${post.id}_$index" }) { index, post ->
-                                    VideoCard(
+                                    if (tv) com.lean.reddittube.ui.tv.TvVideoCard(post, onClick = { onVideoClick(videoSearchResults, index) }) else VideoCard(
                                         post = post,
                                         isLiked = likedIds.contains(post.id),
                                         onLike = onLike,
@@ -1070,7 +1087,7 @@ fun SearchPage(
                                 }
 
                                 if (cleanQuery.isNotBlank() && (videoSearchResults.size >= 8 || isVideoSearchingMore)) {
-                                    item {
+                                    item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                                         Column(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -1092,7 +1109,7 @@ fun SearchPage(
                                                     onClick = { onLoadMoreVideos() },
                                                     shape = RoundedCornerShape(14.dp),
                                                     color = SearchButtonBg,
-                                                    modifier = Modifier.fillMaxWidth(0.8f)
+                                                    modifier = Modifier.fillMaxWidth(0.8f).focusRing()
                                                 ) {
                                                     Row(
                                                         modifier = Modifier.padding(vertical = 12.dp, horizontal = 16.dp),

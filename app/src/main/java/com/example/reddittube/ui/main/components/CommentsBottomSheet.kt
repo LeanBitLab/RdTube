@@ -13,6 +13,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.foundation.focusable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
@@ -166,7 +167,8 @@ fun CommentsBottomSheet(
 @Composable
 private fun CommentRow(comment: RedditComment) {
     Surface(
-        modifier = Modifier.fillMaxWidth(),
+        // Focusable so a remote can move down the list: the list scrolls to the focused row
+        modifier = Modifier.fillMaxWidth().focusRing().focusable(),
         shape = RoundedCornerShape(14.dp),
         color = SurfaceCard
     ) {

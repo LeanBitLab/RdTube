@@ -1,6 +1,15 @@
 package com.lean.reddittube.theme
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.FocusInteraction
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.material3.ripple
@@ -71,4 +80,11 @@ object RippleWithFocusRing : IndicationNodeFactory {
     }
     override fun hashCode(): Int = -3
     override fun equals(other: Any?) = other === this
+}
+
+/** The white focus ring disappears on a white (selected) tab, so a selected tab gets a dark ring instead. */
+fun Modifier.darkRingWhenFocused(enabled: Boolean, radius: Dp): Modifier = composed {
+    var focused by remember { mutableStateOf(false) }
+    onFocusChanged { focused = it.isFocused }
+        .then(if (focused && enabled) Modifier.border(3.dp, Color(0xFF6B6B6B), RoundedCornerShape(radius)) else Modifier)
 }
