@@ -94,6 +94,14 @@ fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, onPrevious: () 
             .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically)
     ) {
+        // Nothing is focused yet: say how to get into the list (Up and Down change video here)
+        if (holderFocused) {
+            Text(
+                "Press OK to choose an option\nUp / Down: previous / next video",
+                color = TextSecondary, fontSize = 13.sp, lineHeight = 18.sp,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
         items.forEachIndexed { i, item ->
             var focused by remember { mutableStateOf(false) }
             Row(
