@@ -357,7 +357,7 @@ class MainScreenViewModel(
         currentVideoSearchSort = sort
         currentVideoSearchSubreddit = cleanSub
 
-        val cacheKey = if (cleanSub != null) "$cleanSub:$trimmed:$sort" else "$trimmed:$sort"
+        val cacheKey = (if (cleanSub != null) "$cleanSub:$trimmed:$sort" else "$trimmed:$sort") + mediaModeSuffix()
         val cached = videoSearchCache[cacheKey]
         if (cached != null) {
             videoSearchJob?.cancel()
@@ -398,7 +398,7 @@ class MainScreenViewModel(
         val after = videoSearchAfter ?: currentList.lastOrNull()?.let { "t3_${it.id}" }
         if (query.length < 2 || _isVideoSearchingMore.value || _isVideoSearching.value || currentList.isEmpty()) return
 
-        val cacheKey = if (sub != null) "$sub:$query:$sort" else "$query:$sort"
+        val cacheKey = (if (sub != null) "$sub:$query:$sort" else "$query:$sort") + mediaModeSuffix()
 
         viewModelScope.launch {
             _isVideoSearchingMore.value = true
@@ -439,7 +439,7 @@ class MainScreenViewModel(
         currentInSubredditSearchTarget = cleanSub
         currentInSubredditSearchQuery = trimmed
 
-        val cacheKey = "$cleanSub:$trimmed:$sort"
+        val cacheKey = "$cleanSub:$trimmed:$sort" + mediaModeSuffix()
         val cached = inSubredditSearchCache[cacheKey]
         if (cached != null) {
             inSubredditSearchJob?.cancel()
@@ -540,8 +540,9 @@ class MainScreenViewModel(
         loadMoreJobs.remove("explore")?.cancel()
         exploreJob = viewModelScope.launch {
             val sortVal = currentSort.value
-            val cacheKey = "explore_${query}_$sortVal"
-            val cached = (memoryFeedCache[cacheKey] ?: loadExploreCache(query, sortVal).filter { !isHidden(it.id) }).distinctBy { it.id }
+            val keySort = sortVal + mediaModeSuffix()
+            val cacheKey = "explore_${query}_$keySort"
+            val cached = (memoryFeedCache[cacheKey] ?: loadExploreCache(query, keySort).filter { !isHidden(it.id) }).distinctBy { it.id }
             val lastRefresh = lastExploreRefreshTime[cacheKey] ?: 0L
             val isFresh = (System.currentTimeMillis() - lastRefresh) < CACHE_STALE_DURATION_MS
 
@@ -561,7 +562,7 @@ class MainScreenViewModel(
                         memoryFeedCache[cacheKey] = filtered
                         lastExploreRefreshTime[cacheKey] = System.currentTimeMillis()
                         _exploreState.value = MainScreenUiState.Success(filtered)
-                        saveExploreCache(query, sortVal, filtered)
+                        saveExploreCache(query, keySort, filtered)
                     } else if (cached.isNotEmpty()) {
                         _exploreState.value = MainScreenUiState.Success(cached)
                     } else {
@@ -594,8 +595,9 @@ class MainScreenViewModel(
                 return@launch
             }
             val sortVal = currentSort.value
-            val cacheKey = "sub_${query}_$sortVal"
-            val cached = (memoryFeedCache[cacheKey] ?: loadSubscribedCache(query, sortVal).filter { !isHidden(it.id) }).distinctBy { it.id }
+            val keySort = sortVal + mediaModeSuffix()
+            val cacheKey = "sub_${query}_$keySort"
+            val cached = (memoryFeedCache[cacheKey] ?: loadSubscribedCache(query, keySort).filter { !isHidden(it.id) }).distinctBy { it.id }
             val lastRefresh = lastSubscribedRefreshTime[cacheKey] ?: 0L
             val isFresh = (System.currentTimeMillis() - lastRefresh) < CACHE_STALE_DURATION_MS
 
@@ -615,7 +617,7 @@ class MainScreenViewModel(
                         memoryFeedCache[cacheKey] = filtered
                         lastSubscribedRefreshTime[cacheKey] = System.currentTimeMillis()
                         _subscribedState.value = MainScreenUiState.Success(filtered)
-                        saveSubscribedCache(query, sortVal, filtered)
+                        saveSubscribedCache(query, keySort, filtered)
                     } else if (cached.isNotEmpty()) {
                         _subscribedState.value = MainScreenUiState.Success(cached)
                     } else {
@@ -745,6 +747,9 @@ class MainScreenViewModel(
     fun fetchComments(subreddit: String, postId: String): Flow<List<RedditComment>> {
         return dataRepository.fetchPostComments(subreddit, postId)
     }
+
+    /** Feeds parsed under another media mode hold other posts, so their caches are kept apart. */
+    private fun mediaModeSuffix() = com.lean.reddittube.data.MediaMode.cacheSuffix(com.lean.reddittube.data.MediaMode.get(dataRepository.getContext()))
 
     private fun saveExploreCache(query: String, sort: String, posts: List<RedditPost>) =
         saveFeedCache("explore_cache_${query}_$sort", posts)

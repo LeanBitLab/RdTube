@@ -37,7 +37,7 @@ Built with Media3 ExoPlayer and Jetpack Compose. OLED pitch black, feed prefetch
 - **Tactile gestures**: vertical edge sliders for brightness and volume, double-tap seeking and horizontal swipe actions.
 - **Search and discovery**: real-time video search filters, unified search history and multi-subreddit feeds.
 - **Anonymous or signed in**: browse out of the box with zero registration, or sign in with read-only Reddit OAuth to unlock restricted feeds.
-- **OLED dark theme**: high-contrast pitch black interface built for battery efficiency on OLED displays.
+- **Android TV ready**: a TV home screen with a side rail, a D-pad friendly player and QR codes for sign-in and support.
 
 ## Download
 
@@ -60,6 +60,9 @@ One universal APK (`app-release.apk`) for all devices. Requires Android 7.0+.
 | **Privacy & data** | Strictly local library for likes, history and subscriptions; instant history clearing via StateFlow; zero tracking or external sync |
 | **Reddit access** | Zero-setup anonymous guest browsing; optional 1-tap read-only OAuth for unrestricted and NSFW feeds; optional developer API key overrides |
 | **Comments** | Account-free discussion bottom sheet; top comments; post metadata with author and score badges |
+| **Android TV** | Home grid with a side rail that shows icons until focused; D-pad player with Prev and Next buttons; TV settings; sign in by scanning a QR code with your phone |
+| **Media types** | Choose Videos, GIFs & Videos, or All (adds still images with a built-in image page) under **Settings → Feed & Media** on TV and the Settings page on phone |
+| **Updates** | Checks GitHub Releases once a day and on demand (**About → Check for updates**); downloads in the app and opens the system installer |
 | **Look & feel** | Pitch black OLED theme; auto-mute NSFW videos; thumbnail quality settings with 1-tap cache clear; tactile haptics |
 
 ## Setup

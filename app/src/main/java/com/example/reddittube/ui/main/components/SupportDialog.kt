@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,26 +40,25 @@ import com.lean.reddittube.theme.TextSecondary
 private const val GITHUB_SPONSORS = "https://github.com/sponsors/LeanBitLab"
 private const val OPEN_COLLECTIVE = "https://opencollective.com/leanbitlab-org"
 private const val PREF_VERSION = "support_dialog_version"
-private const val PREF_NEVER = "support_dialog_never"
 
 /** Some devices stamp a fresh install a few ms apart; a real update comes well after the install. */
 private const val UPDATE_GAP_MS = 60_000L
 
-/** Due once per updated version: never on a fresh install, never after "Never show again". */
-internal fun supportDialogDue(shownVersion: Int, currentVersion: Int, never: Boolean, firstInstall: Long, lastUpdate: Long): Boolean =
-    shownVersion != currentVersion && !never && lastUpdate - firstInstall > UPDATE_GAP_MS
+/** Due once per updated version: never on a fresh install. */
+internal fun supportDialogDue(shownVersion: Int, currentVersion: Int, firstInstall: Long, lastUpdate: Long): Boolean =
+    shownVersion != currentVersion && lastUpdate - firstInstall > UPDATE_GAP_MS
 
 fun shouldShowSupportDialog(context: Context): Boolean {
     val prefs = context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE)
     val info = context.packageManager.getPackageInfo(context.packageName, 0)
     return supportDialogDue(
-        prefs.getInt(PREF_VERSION, 0), BuildConfig.VERSION_CODE, prefs.getBoolean(PREF_NEVER, false),
+        prefs.getInt(PREF_VERSION, 0), BuildConfig.VERSION_CODE,
         info.firstInstallTime, info.lastUpdateTime
     )
 }
 
 /** White ring while D-pad focused; the default focus state layer is too faint on the dark dialog. */
-private fun Modifier.focusRing(): Modifier = composed {
+internal fun Modifier.focusRing(): Modifier = composed {
     var focused by remember { mutableStateOf(false) }
     onFocusChanged { focused = it.isFocused }
         .then(if (focused) Modifier.border(BorderStroke(2.dp, Color.White), RoundedCornerShape(14.dp)) else Modifier)
@@ -130,12 +130,6 @@ fun SupportDialog(onClose: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onClick = onDismiss, modifier = Modifier.focusRequester(firstFocus).focusRing()) { Text("Not now", color = TextPrimary, fontWeight = FontWeight.Bold) } },
-        dismissButton = {
-            TextButton(modifier = Modifier.focusRing(), onClick = {
-                context.getSharedPreferences("rdtube_prefs", Context.MODE_PRIVATE).edit().putBoolean(PREF_NEVER, true).apply()
-                onDismiss()
-            }) { Text("Never show again", color = TextSecondary) }
-        },
         containerColor = Color(0xFF181818),
         shape = RoundedCornerShape(18.dp)
     )
@@ -145,7 +139,9 @@ fun SupportDialog(onClose: () -> Unit) {
 private fun SupportQr(label: String, url: String) {
     val qr = remember(url) { qrBitmap(url).asImageBitmap() }
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Image(qr, contentDescription = "$label QR code", modifier = Modifier.size(130.dp))
+        // A phone in landscape (the forced TV layout) has far less height than a TV: shrink to fit the dialog
+        val size = (LocalConfiguration.current.screenHeightDp - 360).coerceIn(56, 130).dp
+        Image(qr, contentDescription = "$label QR code", modifier = Modifier.size(size))
         Text(label, color = TextSecondary, fontSize = 12.sp)
     }
 }

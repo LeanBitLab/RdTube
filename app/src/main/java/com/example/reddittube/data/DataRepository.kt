@@ -40,8 +40,12 @@ data class RedditPost(
     val over18: Boolean = false,
     val createdUtc: Long = 0L,
     val contentUrl: String = "",
-    val isGif: Boolean = false
+    val isGif: Boolean = false,
+    /** Still-image posts (video fields are empty); only present when the media mode is "All". */
+    val imageUrl: String = ""
 ) {
+    val isImage: Boolean get() = imageUrl.isNotEmpty() && videoUrl.isEmpty()
+
     val isGifMedia: Boolean
         get() = isGif ||
             contentUrl.contains("redgifs.com", ignoreCase = true) ||
@@ -567,7 +571,13 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         }
 
         val videoUrl = if (fallbackUrl.isNotEmpty()) fallbackUrl else if (hlsUrl.isNotEmpty()) hlsUrl else dashUrl
-        if (videoUrl.isEmpty()) return null
+        val mode = MediaMode.get(context)
+        var imageUrl = ""
+        if (videoUrl.isEmpty()) {
+            if (mode != MediaMode.ALL) return null
+            imageUrl = stillImageUrl(childData, targetData, rawUrl)
+            if (imageUrl.isEmpty()) return null
+        }
 
         val previewObj = targetData.optJSONObject("preview") ?: childData.optJSONObject("preview")
         val previewSource = previewObj
@@ -582,6 +592,8 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         val fallbackThumb = if (rawChildThumb.startsWith("http")) rawChildThumb else rawTargetThumb
 
         val thumb = when {
+            // A still image's full-size preview can exceed the thumbnail size cap
+            imageUrl.isNotEmpty() -> pickPreviewUrl(previewObj, 640) ?: ""
             previewSource.startsWith("http") -> previewSource
             fallbackThumb.startsWith("http") && fallbackThumb != "nsfw" && fallbackThumb != "default" && fallbackThumb != "spoiler" -> fallbackThumb
             else -> ""
@@ -605,6 +617,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             childData.optString("url", "").contains(".gif", ignoreCase = true) ||
             targetData.optString("url", "").contains(".gif", ignoreCase = true)
         val isGifDetected = isRedgifs || isRedditGif || hasGifVariant || isGifUrl
+        if (mode == MediaMode.VIDEOS && isGifDetected && videoUrl.isNotEmpty()) return null
 
         return RedditPost(
             id = childData.optString("id"),
@@ -623,8 +636,20 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             over18 = isOver18,
             createdUtc = createdUtc,
             contentUrl = rawUrl,
-            isGif = isGifDetected
+            isGif = isGifDetected,
+            imageUrl = imageUrl
         )
+    }
+
+    /** A still image the player can show, or "" (galleries, animated GIFs without a video variant, non-images). */
+    private fun stillImageUrl(childData: JSONObject, targetData: JSONObject, rawUrl: String): String {
+        if (childData.optBoolean("is_gallery", false) || targetData.optBoolean("is_gallery", false)) return ""
+        val isStill = targetData.optString("post_hint", childData.optString("post_hint", "")) == "image" ||
+            Regex("\\.(jpe?g|png|webp)(\\?.*)?$", RegexOption.IGNORE_CASE).containsMatchIn(rawUrl)
+        if (!isStill || rawUrl.contains(".gif", ignoreCase = true)) return ""
+        val preview = targetData.optJSONObject("preview") ?: childData.optJSONObject("preview")
+        // The preview is a scaled copy that fits the bitmap size cap; a raw original can be many MB
+        return pickPreviewUrl(preview, 1080) ?: rawUrl.takeIf { it.startsWith("https://") } ?: ""
     }
 
     private suspend fun performOAuthRequest(subreddit: String, token: String, sort: String = "hot", feed: String = "explore"): List<RedditPost> {
@@ -705,4 +730,21 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         }
         null
     }
+}
+
+/** The widest preview rendition not wider than [maxWidth] (else the smallest one, else the source), or null. */
+internal fun pickPreviewUrl(preview: JSONObject?, maxWidth: Int): String? {
+    val image = preview?.optJSONArray("images")?.optJSONObject(0) ?: return null
+    val res = image.optJSONArray("resolutions")
+    val renditions = (0 until (res?.length() ?: 0)).mapNotNull { res?.optJSONObject(it) }
+        .filter { it.optString("url").startsWith("http") }
+    val fit = renditions.filter { it.optInt("width") <= maxWidth }.maxByOrNull { it.optInt("width") }
+    val source = image.optJSONObject("source")
+    val sourceFits = source != null && source.optInt("width", Int.MAX_VALUE) <= maxWidth
+    val chosen = when {
+        sourceFits && source?.optString("url").orEmpty().startsWith("http") && (fit == null || source!!.optInt("width") >= fit.optInt("width")) -> source
+        fit != null -> fit
+        else -> renditions.minByOrNull { it.optInt("width") } ?: source
+    }
+    return chosen?.optString("url")?.replace("&amp;", "&")?.takeIf { it.startsWith("http") }
 }

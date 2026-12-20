@@ -110,16 +110,17 @@ private fun trimThumbDiskCache(dir: File?) {
     }
 }
 
-private fun decodeThumb(bytes: ByteArray, quality: String): Bitmap? {
+private fun decodeThumb(bytes: ByteArray, quality: String, fullSize: Boolean = false): Bitmap? {
     val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
     opts.inJustDecodeBounds = false
-    val targetRes = when (quality) {
-        "Balanced" -> 400f
-        "Data Saver" -> 240f
+    val targetRes = when {
+        fullSize -> 1600f // an image page fills the screen: the thumbnail quality setting does not apply
+        quality == "Balanced" -> 400f
+        quality == "Data Saver" -> 240f
         else -> 720f
     }
-    opts.inPreferredConfig = if (quality == "High") Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
+    opts.inPreferredConfig = if (fullSize || quality == "High") Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
     opts.inSampleSize = (opts.outWidth / targetRes).coerceAtLeast(opts.outHeight / targetRes).toInt().coerceAtLeast(1)
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
 }
@@ -134,7 +135,13 @@ fun clearThumbnailCache() {
 }
 
 @Composable
-fun ThumbnailImage(url: String, contentDescription: String?, modifier: Modifier = Modifier) {
+fun ThumbnailImage(
+    url: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    contentScale: ContentScale = ContentScale.Crop,
+    fullSize: Boolean = false
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val sharedPreferences = remember { context.getSharedPreferences("rdtube_prefs", android.content.Context.MODE_PRIVATE) }
     var quality by remember {
@@ -153,7 +160,7 @@ fun ThumbnailImage(url: String, contentDescription: String?, modifier: Modifier 
         }
     }
 
-    val cacheKey = "$quality:$url"
+    val cacheKey = if (fullSize) "full:$url" else "$quality:$url"
 
     var bitmap by remember(cacheKey) { mutableStateOf<Bitmap?>(thumbCache[cacheKey]) }
     var failed by remember(cacheKey) { mutableStateOf(false) }
@@ -163,7 +170,7 @@ fun ThumbnailImage(url: String, contentDescription: String?, modifier: Modifier 
         if (thumbCache.containsKey(cacheKey)) { bitmap = thumbCache[cacheKey]; return@LaunchedEffect }
         val bmp = try {
             thumbDownloads.withPermit {
-                withContext(Dispatchers.IO) { loadThumbBytes(context, url)?.let { decodeThumb(it, quality) } }
+                withContext(Dispatchers.IO) { loadThumbBytes(context, url)?.let { decodeThumb(it, quality, fullSize) } }
             }
         } catch (e: CancellationException) {
             throw e
@@ -185,10 +192,10 @@ fun ThumbnailImage(url: String, contentDescription: String?, modifier: Modifier 
                         bitmap = currentBitmap.asImageBitmap(),
                     contentDescription = contentDescription,
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop
+                    contentScale = contentScale
                 )
                 // Subtle dark bottom vignette for high-contrast badge text readability
-                Box(
+                if (!fullSize) Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(

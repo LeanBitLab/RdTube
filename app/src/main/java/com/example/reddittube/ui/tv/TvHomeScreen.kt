@@ -4,7 +4,10 @@ import android.content.Context
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -81,6 +84,9 @@ import com.lean.reddittube.ui.main.components.ThumbnailImage
 import com.lean.reddittube.utils.formatDuration
 import com.lean.reddittube.utils.formatScore
 
+private val RAIL_COLLAPSED = 80.dp
+private val RAIL_EXPANDED = 200.dp
+
 private enum class TvTab(val label: String, val icon: ImageVector) {
     EXPLORE("Explore", Icons.Filled.Explore),
     SUBSCRIBED("Subs", Icons.Filled.Subscriptions),
@@ -93,6 +99,7 @@ private enum class TvTab(val label: String, val icon: ImageVector) {
  * Android TV home: a left navigation rail and a content area, all reachable with the D-pad.
  * Reuses the phone's view model, search, library and about pages; only the feeds get a TV grid.
  */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun TvHomeScreen(
     viewModel: MainScreenViewModel,
@@ -109,14 +116,16 @@ fun TvHomeScreen(
     val appContext = LocalContext.current
     LaunchedEffect(Unit) { if (shouldShowSupportDialog(appContext)) showSupportDialog = true }
     if (showSupportDialog) SupportDialog(onClose = { showSupportDialog = false })
+    else com.lean.reddittube.ui.main.components.AutoUpdateCheck()
     // Nothing has focus when the screen opens, so the first D-pad press would do nothing
-    val firstRailFocus = remember { FocusRequester() }
+    val railFocus = remember { List(TvTab.entries.size) { FocusRequester() } }
+    var railFocused by remember { mutableStateOf(false) }
     val inputMode = LocalInputModeManager.current
     // Clickable items can only take focus in keyboard input mode; a TV starts in it, a phone
     // with a keyboard (the forced TV layout) has to be switched.
     LaunchedEffect(Unit) {
         inputMode.requestInputMode(InputMode.Keyboard)
-        firstRailFocus.requestFocus()
+        railFocus[page].requestFocus()
     }
     var showSort by remember { mutableStateOf(false) }
     var commentPost by remember { mutableStateOf<RedditPost?>(null) }
@@ -139,21 +148,9 @@ fun TvHomeScreen(
         onItemClick()
     }
 
-    Row(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        Column(
-            modifier = Modifier.fillMaxHeight().width(104.dp).background(SurfaceBar).padding(vertical = 16.dp, horizontal = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            TvTab.entries.forEach { tab ->
-                TvRailItem(
-                    tab, selected = page == tab.ordinal, onSelect = { page = tab.ordinal },
-                    modifier = if (tab.ordinal == 0) Modifier.focusRequester(firstRailFocus) else Modifier
-                )
-            }
-        }
-
-        Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+    // The rail floats over the content, so opening it never reflows the grid
+    Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
+        Box(modifier = Modifier.fillMaxSize().padding(start = RAIL_COLLAPSED)) {
             when (TvTab.entries[page]) {
                 TvTab.EXPLORE -> TvFeedGrid(
                     title = if (customExplore) "r/${viewModel.exploreQuery}" else "",
@@ -205,6 +202,24 @@ fun TvHomeScreen(
                 TvTab.SETTINGS -> TvSettingsScreen(Modifier.fillMaxSize())
             }
         }
+
+        val railWidth by animateDpAsState(if (railFocused) RAIL_EXPANDED else RAIL_COLLAPSED, label = "TvRailWidth")
+        Column(
+            modifier = Modifier
+                .fillMaxHeight().width(railWidth).background(SurfaceBar).padding(vertical = 16.dp, horizontal = 8.dp)
+                .onFocusChanged { railFocused = it.hasFocus }
+                // Coming back from the content lands on the open tab, not the nearest one
+                .focusProperties { enter = { railFocus[page] } }
+                .focusGroup(),
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+        ) {
+            TvTab.entries.forEach { tab ->
+                TvRailItem(
+                    tab, selected = page == tab.ordinal, expanded = railFocused, onSelect = { page = tab.ordinal },
+                    modifier = Modifier.focusRequester(railFocus[tab.ordinal])
+                )
+            }
+        }
     }
 
     if (showSort) {
@@ -218,21 +233,24 @@ fun TvHomeScreen(
 }
 
 @Composable
-private fun TvRailItem(tab: TvTab, selected: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
+private fun TvRailItem(tab: TvTab, selected: Boolean, expanded: Boolean, onSelect: () -> Unit, modifier: Modifier = Modifier) {
+    val tint = if (selected) Color.White else TextSecondary
+    Row(
         modifier = modifier
-            // Same width for every item so the focus ring is the same size on each tab
-            .width(88.dp)
+            .fillMaxWidth()
             // Moving the focus onto a rail item opens its page, like a TV launcher
             .onFocusChanged { if (it.isFocused) onSelect() }
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
             .combinedClickable(onClick = onSelect)
-            .padding(vertical = 10.dp, horizontal = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+            .padding(vertical = 12.dp, horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(tab.icon, contentDescription = null, tint = if (selected) Color.White else TextSecondary, modifier = Modifier.size(28.dp))
-        Text(tab.label, color = if (selected) Color.White else TextSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        Icon(tab.icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(28.dp))
+        if (expanded) {
+            Spacer(Modifier.width(14.dp))
+            Text(tab.label, color = tint, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
     }
 }
 
@@ -301,12 +319,13 @@ private fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: () -> Uni
     val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "TvCardScale")
     Column(
         modifier = Modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(12.dp))
-            .background(SurfaceRaised)
             // Long-pressing OK hides the video, like the swipe on the phone
             .combinedClickable(onClick = onClick, onLongClick = onHide)
+            // The zoom sits inside the focusable: a scaled focus box made the grid scroll to fit it
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .clip(RoundedCornerShape(12.dp))
+            .background(SurfaceRaised)
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize())

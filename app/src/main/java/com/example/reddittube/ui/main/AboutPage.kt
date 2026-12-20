@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,6 +94,7 @@ fun AboutPage(
     var autoNextEnabled by remember { mutableStateOf(sharedPreferences.getBoolean("auto_next", false)) }
     var isLoopEnabled by remember { mutableStateOf(sharedPreferences.getBoolean("loop_video", true)) }
     var thumbnailQuality by remember { mutableStateOf(sharedPreferences.getString("pref_thumbnail_quality", "High") ?: "High") }
+    var mediaMode by remember { mutableStateOf(com.lean.reddittube.data.MediaMode.get(context)) }
     var prefetchDepth by remember { mutableStateOf(sharedPreferences.getString("pref_prefetch_depth", "Balanced (10)") ?: "Balanced (10)") }
     var defaultAudioUnmuted by remember { mutableStateOf(sharedPreferences.getBoolean("pref_default_unmuted", true)) }
     var hapticFeedbackEnabled by remember { mutableStateOf(sharedPreferences.getBoolean("pref_haptic_feedback", true)) }
@@ -306,6 +308,46 @@ fun AboutPage(
                                         modifier = Modifier
                                             .padding(vertical = 6.dp)
                                             .fillMaxWidth(),
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = SettingsDividerColor)
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text("Media Types", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text("What feeds show: videos, plus GIFs, or also still images. Applies as feeds refresh", color = TextMuted, fontSize = 11.sp)
+                    Spacer(Modifier.height(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = SettingsSubCardBg,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            com.lean.reddittube.data.MediaMode.options.forEach { mode ->
+                                val isSelected = mediaMode == mode
+                                Surface(
+                                    onClick = {
+                                        mediaMode = mode
+                                        sharedPreferences.edit().putString(com.lean.reddittube.data.MediaMode.PREF, mode).apply()
+                                    },
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) Color.White else Color.Transparent,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(
+                                        text = mode,
+                                        color = if (isSelected) Color.Black else TextSecondary,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        modifier = Modifier.padding(vertical = 6.dp).fillMaxWidth(),
                                         textAlign = androidx.compose.ui.text.style.TextAlign.Center
                                     )
                                 }
@@ -1029,6 +1071,34 @@ fun AboutPage(
                             lineHeight = 17.sp
                         )
                     }
+                }
+
+                // Manual update check (the automatic one runs once a day at launch)
+                var updateInfo by remember { mutableStateOf<com.lean.reddittube.utils.AppUpdater.UpdateInfo?>(null) }
+                var checking by remember { mutableStateOf(false) }
+                val checkScope = rememberCoroutineScope()
+                updateInfo?.let { com.lean.reddittube.ui.main.components.UpdateDialog(it, onClose = { updateInfo = null }) }
+                Button(
+                    onClick = {
+                        if (checking) return@Button
+                        checking = true
+                        checkScope.launch {
+                            try {
+                                val found = com.lean.reddittube.utils.AppUpdater.check(context)
+                                if (found != null) updateInfo = found else Toast.makeText(context, "You are on the latest version", Toast.LENGTH_SHORT).show()
+                            } catch (e: kotlinx.coroutines.CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                Toast.makeText(context, "Could not check for updates", Toast.LENGTH_SHORT).show()
+                            }
+                            checking = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(42.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = SettingsButtonBg, contentColor = Color.White),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(if (checking) "Checking..." else "Check for updates", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
 
                 // View Releases on GitHub Button
