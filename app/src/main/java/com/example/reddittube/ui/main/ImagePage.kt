@@ -178,16 +178,17 @@ fun ImagePage(
             }
         }
         if (isTv && isActive && showTvPanel) {
-            com.lean.reddittube.ui.tv.TvPlayerPanel(
-                items = listOf(
-                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.ChatBubbleOutline, "Comments", if (post.numComments > 0) formatScore(post.numComments) else null, closeAfter = true) { onCommentClick(post) },
-                    com.lean.reddittube.ui.tv.TvPanelItem(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "Like", if (isLiked) "On" else "Off") { onLike(post) },
-                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Subscriptions, "Open r/${post.subreddit}", closeAfter = true) { onSubredditClick(post.subreddit) },
-                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide post", closeAfter = true) { onHide(post) }
-                ),
-                onClose = { showTvPanel = false },
-                modifier = Modifier.align(Alignment.CenterStart)
-            )
+            com.lean.reddittube.ui.tv.TvSideDialog({ showTvPanel = false }) {
+                com.lean.reddittube.ui.tv.TvPlayerPanel(
+                    items = listOf(
+                        com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.ChatBubbleOutline, "Comments", if (post.numComments > 0) formatScore(post.numComments) else null, closeAfter = true) { onCommentClick(post) },
+                        com.lean.reddittube.ui.tv.TvPanelItem(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (isLiked) "Liked" else "Like") { onLike(post) },
+                        com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Subscriptions, "Open r/${post.subreddit}", closeAfter = true) { onSubredditClick(post.subreddit) },
+                        com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide post", closeAfter = true) { onHide(post) }
+                    ),
+                    onClose = { showTvPanel = false }
+                )
+            }
         }
     }
 }
