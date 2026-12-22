@@ -1011,8 +1011,10 @@ Box(
             val subbed = subscribedSet.contains(post.subreddit.lowercase())
             val qualities = com.lean.reddittube.ui.main.components.VIDEO_QUALITIES
             fun onOff(b: Boolean) = if (b) "On" else "Off"
+            // Its own window: focus moving in it must not scroll the video pager behind.
             // A new panel for each list, so the focus starts on the right row
-            key(pickingQuality) { com.lean.reddittube.ui.tv.TvPlayerPanel(
+            val closePanel = { if (pickingQuality) pickingQuality = false else { showTvPanel = false; openedQuality = false } }
+            com.lean.reddittube.ui.tv.TvSideDialog(closePanel) { key(pickingQuality) { com.lean.reddittube.ui.tv.TvPlayerPanel(
                 items = if (pickingQuality) qualities.map { qual ->
                     com.lean.reddittube.ui.tv.TvPanelItem(if (qual == currentQuality) Icons.Default.Check else Icons.Default.Settings, qual) {
                         currentQuality = qual
@@ -1025,11 +1027,11 @@ Box(
                     },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Settings, "Quality", currentQuality) { pickingQuality = true; openedQuality = true },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.ChatBubbleOutline, "Comments", if (post.numComments > 0) com.lean.reddittube.utils.formatScore(post.numComments) else null, closeAfter = true) { onCommentClick(post) },
-                    com.lean.reddittube.ui.tv.TvPanelItem(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "Like", onOff(isLiked)) { onLike(post) },
-                    com.lean.reddittube.ui.tv.TvPanelItem(if (subbed) Icons.Default.Check else Icons.Default.Add, "Subscribe", onOff(subbed)) { onSubscribeToggle(post.subreddit.lowercase()) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (isLiked) "Liked" else "Like") { onLike(post) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(if (subbed) Icons.Default.Check else Icons.Default.Add, if (subbed) "Subscribed" else "Subscribe") { onSubscribeToggle(post.subreddit.lowercase()) },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Subscriptions, "Open r/${post.subreddit}", closeAfter = true) { onSubredditClick(post.subreddit) },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide video", closeAfter = true) { onRemoveVideo(post); onSwipeAdvance() },
-                    com.lean.reddittube.ui.tv.TvPanelItem(if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Mute", onOff(isMuted)) { onMuteChange(!isMuted) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, if (isMuted) "Muted" else "Mute") { onMuteChange(!isMuted) },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Repeat, "Loop", onOff(isLoopEnabled)) {
                         isLoopEnabled = !isLoopEnabled
                         sharedPreferences.edit().putBoolean("loop_video", isLoopEnabled).apply()
@@ -1040,14 +1042,13 @@ Box(
                     }
                 ),
                 // Back and Right leave the quality list first
-                onClose = { if (pickingQuality) pickingQuality = false else { showTvPanel = false; openedQuality = false } },
+                onClose = closePanel,
                 initialRow = when {
                     pickingQuality -> qualities.indexOf(currentQuality).coerceAtLeast(0)
                     openedQuality -> 1 // back on the Quality row
                     else -> 0
-                },
-                modifier = Modifier.align(Alignment.CenterStart).zIndex(10f) // above the bottom controls drawn later
-            ) }
+                }
+            ) } }
         }
 
         // First-run gesture onboarding overlay
