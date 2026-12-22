@@ -37,12 +37,12 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
+• TV Player: The options panel no longer scrolls the video
+• TV Player: Like, Subscribe and Mute show their state without On and Off
 • TV Focus: The remote keeps a selection after search, Back and the player
 • TV Player: Pause, then press Left to open the options
 • TV Player: Open the video's subreddit from the options panel
 • TV Panels: Quality, Sort and Comments open at the side
-• TV Search: The Subreddits and Videos tabs can be reached
-• TV Grid: Down works from Sort and Refresh
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
