@@ -37,11 +37,12 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• TV Rail: Stepping through the side rail is smoother
-• TV Search: Right from the rail lands on the search box
-• TV Tabs: Explore, Subs, Search and Library keep their place when you switch tabs
-• TV Player: Up and Down in the options panel choose options instead of changing video
-• TV Player: The options panel is drawn above the bottom controls
+• TV Focus: The remote keeps a selection after search, Back and the player
+• TV Player: Pause, then press Left to open the options
+• TV Player: Open the video's subreddit from the options panel
+• TV Panels: Quality, Sort and Comments open at the side
+• TV Search: The Subreddits and Videos tabs can be reached
+• TV Grid: Down works from Sort and Refresh
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
