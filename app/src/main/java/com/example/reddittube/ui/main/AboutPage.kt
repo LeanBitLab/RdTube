@@ -37,12 +37,14 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• TV Player: The options panel no longer scrolls the video
-• TV Player: Like, Subscribe and Mute show their state without On and Off
-• TV Focus: The remote keeps a selection after search, Back and the player
-• TV Player: Pause, then press Left to open the options
-• TV Player: Open the video's subreddit from the options panel
-• TV Panels: Quality, Sort and Comments open at the side
+• Lists stop loading at the end and recover after a failed load
+• A video can be retried after a playback error
+• Muted or paused videos no longer start by themselves
+• Lower thumbnail memory use
+• Video buffers adapt to playback stalls
+• TV: Back closes the side panels on more TVs
+• TV: Better remote focus and infinite scroll
+• Like and Hide on phone image posts
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)
