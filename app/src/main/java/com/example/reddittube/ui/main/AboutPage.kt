@@ -361,7 +361,7 @@ fun AboutPage(
 
                 Column(modifier = Modifier.fillMaxWidth()) {
                     Text("Feed Prefetch Depth", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                    Text("Number of upcoming video streams buffered in the background", color = TextMuted, fontSize = 11.sp)
+                    Text("How early the next page of posts loads as you near the end of the feed", color = TextMuted, fontSize = 11.sp)
                     Spacer(Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(12.dp),

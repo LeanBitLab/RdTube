@@ -11,6 +11,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,12 +43,23 @@ fun PlayerScreen(
     val tv = isTvMode(LocalContext.current)
     var activeCommentPost by remember { mutableStateOf<RedditPost?>(null) }
 
-    // pager must follow the live feed (explore/subscribed) so load-more actually grows it;
-    // for history/liked ("other") it stays the opened snapshot
+    // The live feed (explore/subscribed) only adds posts at the end, so load-more grows the pager. A refresh or a
+    // new subscription must not replace the opened list: that swaps the video being watched.
     val liveData: List<RedditPost> = when (feed) {
         "explore" -> (exploreState as? MainScreenUiState.Success)?.data ?: list
         "subscribed" -> (subscribedState as? MainScreenUiState.Success)?.data ?: list
         else -> list
+    }
+    var posts by remember(list) { mutableStateOf((list + liveData).distinctBy { it.id }) }
+    // Pull-to-refresh is the one time the new feed replaces the opened list
+    var replaceWith by remember(list) { mutableStateOf<List<RedditPost>?>(null) }
+    val liveState = if (feed == "subscribed") subscribedState else exploreState
+    LaunchedEffect(list, liveData) {
+        val beforeRefresh = replaceWith
+        if (beforeRefresh != null && liveState is MainScreenUiState.Success && liveData != beforeRefresh) {
+            replaceWith = null
+            posts = liveData
+        } else posts = (posts + liveData).distinctBy { it.id }
     }
     val liveLoadingMore = when (feed) {
         "explore" -> (exploreState as? MainScreenUiState.Success)?.isLoadingMore ?: false
@@ -56,9 +68,9 @@ fun PlayerScreen(
     }
 
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
-        if (liveData.isNotEmpty()) {
+        if (posts.isNotEmpty()) {
             VideoFeedContent(
-                data = liveData,
+                data = posts,
                 modifier = Modifier.fillMaxSize(),
                 startIndex = viewModel.playerStartIndex,
                 isLoadingMore = liveLoadingMore,
@@ -71,8 +83,12 @@ fun PlayerScreen(
                 onSubredditClick = { sub -> if (tv) tvOpenSubreddit = sub else viewModel.refreshExplore(sub); onBack() },
                 onCommentClick = { activeCommentPost = it },
                 onLoadMore = { if (feed != "other") viewModel.loadMore(feed != "subscribed") },
-                onRefresh = { viewModel.refreshExplore() },
-                isRefreshing = exploreState is MainScreenUiState.Loading,
+                onRefresh = {
+                    if (feed != "other") replaceWith = liveData
+                    if (feed == "subscribed") viewModel.refreshSubscribed(viewModel.subscribedQuery, forceRefresh = true)
+                    else viewModel.refreshExplore(forceRefresh = true)
+                },
+                isRefreshing = (if (feed == "subscribed") subscribedState else exploreState) is MainScreenUiState.Loading,
                 onBack = onBack
             )
         }

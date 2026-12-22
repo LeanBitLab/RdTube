@@ -21,12 +21,17 @@ import androidx.compose.material.icons.outlined.Subscriptions
 import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,13 +51,18 @@ fun LibraryPage(
     onItemClick: (List<RedditPost>, Int) -> Unit,
     onSubredditClick: (String) -> Unit = {},
     onCommentClick: (RedditPost) -> Unit = {},
+    columns: Int = 1,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var selectedSegment by remember { mutableStateOf(LibrarySegment.SUBSCRIPTIONS) }
+    var selectedSegment by rememberSaveable { mutableStateOf(LibrarySegment.SUBSCRIPTIONS) }
     val likedIds by viewModel.likedIdsFlow.collectAsStateWithLifecycle()
     val watchedPosts by viewModel.watchedHistoryFlow.collectAsStateWithLifecycle()
     val subscribedSubreddits by viewModel.subscribedSubreddits.collectAsStateWithLifecycle()
+
+    // TV: a focused item that is about to disappear hands its focus on first
+    val segmentFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
 
     var showClearHistoryDialog by remember { mutableStateOf(false) }
 
@@ -87,7 +97,7 @@ fun LibraryPage(
                         onClick = { selectedSegment = segment },
                         shape = RoundedCornerShape(12.dp),
                         color = if (isSelected) Color.White else Color.Transparent,
-                        modifier = Modifier.weight(1f).focusRing(12.dp).darkRingWhenFocused(isSelected, 12.dp)
+                        modifier = Modifier.weight(1f).then(if (isSelected) Modifier.focusRequester(segmentFocus) else Modifier).focusRing(12.dp).darkRingWhenFocused(isSelected, 12.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 8.dp),
@@ -236,11 +246,13 @@ fun LibraryPage(
 
                                     IconButton(
                                         onClick = {
+                                            if (isTvMode(context)) focusManager.moveFocus(if (sub == subList.last()) FocusDirection.Up else FocusDirection.Down)
                                             viewModel.toggleSubscription(sub)
                                             Toast.makeText(context, "Unsubscribed from r/$sub", Toast.LENGTH_SHORT).show()
                                         },
                                         modifier = Modifier
                                             .size(32.dp)
+                                            .focusRing(16.dp)
                                             .clip(CircleShape)
                                             .background(SurfaceBar)
                                     ) {
@@ -292,7 +304,7 @@ fun LibraryPage(
                     val tv = isTvMode(LocalContext.current)
                     LazyVerticalGrid(
                         // Same cards and column count as the TV home grid; a card is a single D-pad target
-                        columns = GridCells.Fixed(if (tv) com.lean.reddittube.ui.tv.tvColumns(LocalContext.current) else 1),
+                        columns = GridCells.Fixed(columns),
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
@@ -303,16 +315,14 @@ fun LibraryPage(
                         itemsIndexed(currentVideoList, key = { index, post -> "${post.id}_$index" }) { index, post ->
                             if (tv) com.lean.reddittube.ui.tv.TvVideoCard(
                                 post,
-                                onClick = { onItemClick(currentVideoList, index) },
-                                onHide = { viewModel.hidePost(post) }
+                                onClick = { onItemClick(currentVideoList, index) }
                             ) else VideoCard(
                                 post = post,
                                 isLiked = likedIds.contains(post.id),
                                 onLike = viewModel::toggleLike,
                                 onClick = { onItemClick(currentVideoList, index) },
                                 onSubredditClick = onSubredditClick,
-                                onCommentClick = onCommentClick,
-                                onRemoveVideo = viewModel::hidePost
+                                onCommentClick = onCommentClick
                             )
                         }
                     }
@@ -328,7 +338,9 @@ fun LibraryPage(
             text = { Text("This will erase all previously watched video records.", color = TextSecondary) },
             confirmButton = {
                 TextButton(
+                    modifier = Modifier.focusRing(20.dp),
                     onClick = {
+                        if (isTvMode(context)) segmentFocus.requestFocus()
                         viewModel.clearWatchedHistory()
                         showClearHistoryDialog = false
                         Toast.makeText(context, "History cleared", Toast.LENGTH_SHORT).show()
@@ -338,7 +350,7 @@ fun LibraryPage(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showClearHistoryDialog = false }) {
+                TextButton(onClick = { showClearHistoryDialog = false }, modifier = Modifier.focusRing(20.dp)) {
                     Text("Cancel", color = TextSecondary)
                 }
             },

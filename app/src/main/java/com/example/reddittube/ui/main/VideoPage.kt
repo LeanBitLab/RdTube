@@ -59,7 +59,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
@@ -112,6 +111,7 @@ import com.lean.reddittube.ui.main.components.QualityBottomSheet
 import com.lean.reddittube.utils.DownloadHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import androidx.compose.ui.focus.onFocusChanged
 import com.lean.reddittube.theme.*
@@ -159,13 +159,13 @@ fun VideoPage(
     var showQualitySheet by remember { mutableStateOf(false) }
 
     val perfController = remember { com.lean.reddittube.util.PerfTelemetryController.getInstance(context) }
-    val perfParams by perfController.params.collectAsStateWithLifecycle()
 
     val exoPlayer = remember(post.id) {
         val candidate = post.contentUrl.ifEmpty { post.videoUrl }
         val cached = com.lean.reddittube.utils.ExternalMediaResolver.getCachedRedgifsVideo(candidate)
         val url = cached ?: (post.dashUrl.ifEmpty { post.hlsUrl }.ifEmpty { post.videoUrl })
         val cacheDataSourceFactory = com.lean.reddittube.util.MediaCacheManager.getCacheDataSourceFactory(context)
+        val perfParams = perfController.params.value
         val loadControl = com.lean.reddittube.util.MediaCacheManager.getAdaptiveLoadControl(
             bufferPlayMs = perfParams.bufferPlayMs,
             bufferRebufferMs = perfParams.bufferRebufferMs,
@@ -174,6 +174,7 @@ fun VideoPage(
         val player = ExoPlayer.Builder(context)
             .setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
             .setLoadControl(loadControl)
+            .setHandleAudioBecomingNoisy(true)
             .build()
         player.apply {
             repeatMode = if (sharedPreferences.getBoolean("loop_video", true)) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
@@ -186,28 +187,31 @@ fun VideoPage(
             playWhenReady = false
             prepare()
         }
-        player
+        PlayerHolder(player)
+    }.player
+
+    var showOverlay by remember { mutableStateOf(true) }
+    val linkCandidate = post.contentUrl.ifEmpty { post.videoUrl.ifEmpty { post.fallbackUrl } }
+    // While true, a failure of the first link is not final: the direct link replaces it
+    var resolvingLink by remember(post.id) {
+        mutableStateOf(com.lean.reddittube.utils.ExternalMediaResolver.isRedgifsUrl(linkCandidate))
     }
 
     // Resolve direct Redgifs audio/video stream asynchronously if candidate is from Redgifs
     LaunchedEffect(post.id) {
-        val candidate = post.contentUrl.ifEmpty { post.videoUrl.ifEmpty { post.fallbackUrl } }
-        if (com.lean.reddittube.utils.ExternalMediaResolver.isRedgifsUrl(candidate)) {
-            val directUrl = com.lean.reddittube.utils.ExternalMediaResolver.resolveRedgifsVideo(candidate)
-            if (directUrl != null && directUrl.isNotEmpty()) {
-                val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
-                if (currentUri != directUrl) {
-                    val currentPos = exoPlayer.currentPosition
-                    val isPlayingNow = exoPlayer.isPlaying
-                    exoPlayer.setMediaItem(MediaItem.Builder().setUri(Uri.parse(directUrl)).build())
-                    exoPlayer.prepare()
-                    exoPlayer.volume = if (isMuted) 0f else 1f
-                    if (currentPos > 0) exoPlayer.seekTo(currentPos)
-                    if (isPlayingNow || isActive) {
-                        exoPlayer.playWhenReady = true
-                        exoPlayer.play()
-                    }
-                }
+        if (resolvingLink) {
+            val directUrl = com.lean.reddittube.utils.ExternalMediaResolver.resolveRedgifsVideo(linkCandidate)
+            resolvingLink = false
+            val currentUri = exoPlayer.currentMediaItem?.localConfiguration?.uri?.toString()
+            if (!directUrl.isNullOrEmpty() && currentUri != directUrl) {
+                // Volume and play/pause stay as they are in the player: they may have changed while resolving
+                val currentPos = exoPlayer.currentPosition
+                exoPlayer.setMediaItem(MediaItem.Builder().setUri(Uri.parse(directUrl)).build())
+                exoPlayer.prepare()
+                if (currentPos > 0) exoPlayer.seekTo(currentPos)
+            } else if (exoPlayer.playerError != null) {
+                exoPlayer.pause()
+                showOverlay = true
             }
         }
     }
@@ -220,6 +224,8 @@ fun VideoPage(
     var pendingAutoPlay by remember { mutableStateOf(false) }
 
     val currentOnNext by rememberUpdatedState(onNext)
+    // The swipe handler below lives in pointerInput(Unit), which keeps the first callback it saw
+    val currentOnSwipeAdvance by rememberUpdatedState(onSwipeAdvance)
     val currentIsActive by rememberUpdatedState(isActive)
     val currentAutoNext by rememberUpdatedState(sharedPreferences.getBoolean("auto_next", false))
     val currentOnRemoveVideo by rememberUpdatedState(onRemoveVideo)
@@ -252,12 +258,36 @@ fun VideoPage(
         val tag = "VideoPlayer"
         val initTime = android.os.SystemClock.elapsedRealtime()
         val listener = object : Player.Listener {
+            // Buffering after a start, seek or new link is expected; only a break in playback is a stall
+            private var expectedBuffering = true
+            private var stallStartMs = 0L
+
+            fun trackStall() {
+                val stalled = !expectedBuffering && currentIsActive && exoPlayer.playWhenReady &&
+                    exoPlayer.playbackState == Player.STATE_BUFFERING
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (stalled && stallStartMs == 0L) {
+                    stallStartMs = now
+                } else if (!stalled && stallStartMs > 0L) {
+                    perfController.recordStall(now - stallStartMs)
+                    stallStartMs = 0L
+                }
+            }
+
+            fun endStall() {
+                expectedBuffering = true
+                trackStall()
+            }
+
             override fun onRenderedFirstFrame() {
                 val startupMs = android.os.SystemClock.elapsedRealtime() - initTime
                 perfController.recordStartupTime(startupMs)
             }
             override fun onPlaybackStateChanged(state: Int) {
                 isBuffering = state == Player.STATE_BUFFERING
+                if (state == Player.STATE_READY) expectedBuffering = false
+                if (state == Player.STATE_IDLE) expectedBuffering = true
+                trackStall()
                 if (state == Player.STATE_ENDED) {
                     if (currentIsActive) {
                         markWatchedIfEligible(forceOnComplete = true)
@@ -273,6 +303,7 @@ fun VideoPage(
                 newPosition: Player.PositionInfo,
                 reason: Int
             ) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK || reason == Player.DISCONTINUITY_REASON_REMOVE) endStall()
                 if (reason == Player.DISCONTINUITY_REASON_AUTO_TRANSITION && currentIsActive && activeWatchedMs >= 300L) {
                     markWatchedIfEligible(forceOnComplete = true)
                 }
@@ -282,9 +313,15 @@ fun VideoPage(
             }
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
                 playRequested = playWhenReady
+                trackStall()
             }
             override fun onPlayerError(error: PlaybackException) {
                 Log.e(tag, "error=${error.localizedMessage}, cause=${error.cause?.localizedMessage}")
+                isPlaying = false // never reported if it failed before playing; it keeps the screen on
+                if (!resolvingLink) {
+                    exoPlayer.pause()
+                    showOverlay = true
+                }
             }
         }
         exoPlayer.addListener(listener)
@@ -294,17 +331,15 @@ fun VideoPage(
             val pos = exoPlayer.currentPosition
             if (pos > 0L) lastKnownPositionMs = pos
             markWatchedIfEligible()
+            listener.endStall()
             exoPlayer.removeListener(listener)
-            exoPlayer.release()
         }
     }
 
     // Play/pause for active page
     LaunchedEffect(isActive) {
         if (isActive) {
-            if (exoPlayer.playbackState == Player.STATE_ENDED) exoPlayer.seekTo(0)
-            exoPlayer.playWhenReady = true
-            exoPlayer.play()
+            exoPlayer.resumePlayback()
             pendingAutoPlay = true
         } else {
             exoPlayer.pause()
@@ -325,7 +360,7 @@ fun VideoPage(
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     if (isActive && wasPlayingBeforeBackground) {
-                        exoPlayer.play()
+                        exoPlayer.resumePlayback()
                     }
                     wasPlayingBeforeBackground = false
                 }
@@ -449,16 +484,17 @@ fun VideoPage(
     }
 
     // Overlay visibility (auto-hide)
-    var showOverlay by remember { mutableStateOf(true) }
     var overlayJob by remember { mutableStateOf<Job?>(null) }
     var isTitleExpanded by remember(post.id) { mutableStateOf(false) }
     var isSeeking by remember { mutableStateOf(false) }
 
     val resetOverlayTimer: (Long) -> Unit = { delayMs ->
         overlayJob?.cancel()
-        if (isActive && !isTitleExpanded && !isSeeking) {
+        // The gesture handlers keep the first lambda they got, from before a prefetched page became active
+        if (currentIsActive && !isTitleExpanded && !isSeeking) {
             overlayJob = coroutineScope.launch {
                 delay(delayMs)
+                snapshotFlow { playRequested && !isBuffering }.first { it }
                 if (exoPlayer.isPlaying && !isTitleExpanded && !isSeeking) {
                     showOverlay = false
                 }
@@ -498,10 +534,7 @@ fun VideoPage(
     val tvPaused = !playRequested || exoPlayer.playbackState == Player.STATE_ENDED
     val togglePlayPause: () -> Unit = {
         val ended = exoPlayer.playbackState == Player.STATE_ENDED
-        if (exoPlayer.playWhenReady && !ended) exoPlayer.pause() else {
-            if (ended) exoPlayer.seekTo(0)
-            exoPlayer.play()
-        }
+        if (exoPlayer.playWhenReady && !ended) exoPlayer.pause() else exoPlayer.resumePlayback()
         showOverlay = true
         resetOverlayTimer(4000L)
     }
@@ -537,10 +570,7 @@ fun VideoPage(
                         Key.MediaPause -> true
                         else -> exoPlayer.playWhenReady && !ended
                     }
-                    if (pause) exoPlayer.pause() else {
-                        if (ended) exoPlayer.seekTo(0)
-                        exoPlayer.play()
-                    }
+                    if (pause) exoPlayer.pause() else exoPlayer.resumePlayback()
                     showOverlay = true
                     resetOverlayTimer(4000L)
                     return@key true
@@ -592,15 +622,9 @@ Box(
                             val isEnded = exoPlayer.playbackState == Player.STATE_ENDED
                             if (pendingAutoPlay) {
                                 pendingAutoPlay = false
-                                if (!exoPlayer.isPlaying) {
-                                    if (isEnded) {
-                                        exoPlayer.seekTo(0)
-                                    }
-                                    exoPlayer.play()
-                                }
+                                if (!exoPlayer.isPlaying) exoPlayer.resumePlayback()
                             } else if (isEnded) {
-                                exoPlayer.seekTo(0)
-                                exoPlayer.play()
+                                exoPlayer.resumePlayback()
                             }
                         }
                     )
@@ -625,12 +649,12 @@ Box(
                             val isHaptic = sharedPreferences.getBoolean("pref_haptic_feedback", true)
                             if (totalX <= -threshold) {
                                 if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onRemoveVideo(post)
-                                onSwipeAdvance()
+                                currentOnRemoveVideo(currentPost)
+                                currentOnSwipeAdvance()
                             } else if (totalX >= threshold) {
                                 if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onLike(post)
-                                onSwipeAdvance()
+                                onLike(currentPost)
+                                currentOnSwipeAdvance()
                             }
                             totalX = 0f
                             swipeProgress = 0f
@@ -773,10 +797,11 @@ Box(
 
         // Auto-track watched using active playback time, loop completion, or 30% progress
         LaunchedEffect(isActive, post.id) {
-            if (isActive && !hasMarkedWatched) {
+            if (isActive) {
                 var lastTickMs = android.os.SystemClock.elapsedRealtime()
-                while (isActive && !hasMarkedWatched) {
-                    delay(200)
+                while (isActive) {
+                    // Once marked, the tick only feeds the stall ratio
+                    delay(if (hasMarkedWatched) 1000 else 200)
                     val now = android.os.SystemClock.elapsedRealtime()
                     val dur = exoPlayer.duration
                     if (dur > 0L) lastKnownDurationMs = dur
@@ -784,9 +809,9 @@ Box(
                     if (pos > 0L) lastKnownPositionMs = pos
 
                     if (exoPlayer.isPlaying) {
+                        perfController.recordWatchTime((now - lastTickMs).coerceIn(0L, 1500L))
                         activeWatchedMs += (now - lastTickMs).coerceIn(0L, 500L)
                         markWatchedIfEligible()
-                        if (hasMarkedWatched) break
                     }
                     lastTickMs = now
                 }
@@ -822,57 +847,8 @@ Box(
         // edge zones removed — unified gesture surface above classifies by start X.
 
         // Swipe-to-like / swipe-to-history minimal glassmorphic visualizer
-        val likeAlpha = swipeProgress.coerceIn(0f, 1f)
-        if (likeAlpha > 0.05f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 28.dp)
-                    .alpha(likeAlpha)
-                    .scale(0.85f + likeAlpha * 0.15f),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = SurfacePill
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Default.ThumbUp, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                        Text("Liked", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
-
-        val historyAlpha = (-swipeProgress).coerceIn(0f, 1f)
-        if (historyAlpha > 0.05f) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 28.dp)
-                    .alpha(historyAlpha)
-                    .scale(0.85f + historyAlpha * 0.15f),
-                contentAlignment = Alignment.Center
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = SurfacePill
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Default.History, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
-                        Text("History", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    }
-                }
-            }
-        }
+        SwipeIndicator({ swipeProgress }, Alignment.CenterEnd, Icons.Default.ThumbUp, "Liked")
+        SwipeIndicator({ -swipeProgress }, Alignment.CenterStart, Icons.Default.History, "History")
 
         // Buffering indicator
         AnimatedVisibility(
@@ -915,14 +891,8 @@ Box(
                     .onKeyEvent { it.key != Key.DirectionLeft && onPlayerKey(it) }
                     .clickable(interactionSource = null, indication = com.lean.reddittube.theme.CircleRippleWithFocusRing) {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                        if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                            exoPlayer.seekTo(0)
-                            exoPlayer.play()
-                        } else if (exoPlayer.playWhenReady) {
-                            exoPlayer.pause()
-                        } else {
-                            exoPlayer.play()
-                        }
+                        if (exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED) exoPlayer.pause()
+                        else exoPlayer.resumePlayback()
                         resetOverlayTimer(4000L)
                     },
                 contentAlignment = Alignment.Center
@@ -1480,6 +1450,49 @@ Box(
     }
 }
 
+/** Releases the player when its page leaves, and also when a prefetched composition is dropped before use. */
+private class PlayerHolder(val player: ExoPlayer) : RememberObserver {
+    override fun onRemembered() {}
+    override fun onForgotten() = player.release()
+    override fun onAbandoned() = player.release()
+}
+
+/** play() alone does nothing after an error (needs prepare) or at the end (needs a seek). */
+private fun Player.resumePlayback() {
+    if (playbackState == Player.STATE_IDLE) prepare()
+    if (playbackState == Player.STATE_ENDED) seekTo(0)
+    play()
+}
+
+/** Reads [progress] here, so a drag frame recomposes only this badge and not the whole page. */
+@Composable
+private fun BoxScope.SwipeIndicator(
+    progress: () -> Float,
+    alignment: Alignment,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String
+) {
+    val alpha = progress().coerceIn(0f, 1f)
+    if (alpha <= 0.05f) return
+    Surface(
+        modifier = Modifier
+            .align(alignment)
+            .padding(horizontal = 28.dp)
+            .alpha(alpha)
+            .scale(0.85f + alpha * 0.15f),
+        shape = RoundedCornerShape(20.dp),
+        color = SurfacePill
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
+            Text(label, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
 
 @Composable
 private fun VerticalGestureHUD(

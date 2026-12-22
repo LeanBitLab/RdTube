@@ -52,10 +52,6 @@ object MediaCacheManager {
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 
-    fun getLowLatencyLoadControl(): LoadControl {
-        return getAdaptiveLoadControl(500, 1000, 10000)
-    }
-
     fun getAdaptiveLoadControl(
         bufferPlayMs: Int = 300,
         bufferRebufferMs: Int = 800,

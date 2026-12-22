@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -62,7 +64,10 @@ fun ImagePage(
     onLike: (RedditPost) -> Unit,
     onHide: (RedditPost) -> Unit,
     onSubredditClick: (String) -> Unit,
-    onBack: (() -> Unit)?
+    onBack: (() -> Unit)?,
+    isSubscribed: Boolean = false,
+    /** Null leaves the Subscribe row out of the TV panel. */
+    onSubscribeToggle: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val isTv = remember { isTvMode(context) }
@@ -174,15 +179,24 @@ fun ImagePage(
                     ) {
                         Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White, modifier = Modifier.size(14.dp))
                     }
+                    MinimalButton(onClick = { onLike(post) }, label = "") {
+                        Icon(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, contentDescription = if (isLiked) "Liked" else "Like", tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
+                    MinimalButton(onClick = { onHide(post) }, label = "") {
+                        Icon(Icons.Default.VisibilityOff, contentDescription = "Hide post", tint = Color.White, modifier = Modifier.size(14.dp))
+                    }
                 }
             }
         }
         if (isTv && isActive && showTvPanel) {
             com.lean.reddittube.ui.tv.TvSideDialog({ showTvPanel = false }) {
                 com.lean.reddittube.ui.tv.TvPlayerPanel(
-                    items = listOf(
+                    items = listOfNotNull(
                         com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.ChatBubbleOutline, "Comments", if (post.numComments > 0) formatScore(post.numComments) else null, closeAfter = true) { onCommentClick(post) },
                         com.lean.reddittube.ui.tv.TvPanelItem(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (isLiked) "Liked" else "Like") { onLike(post) },
+                        onSubscribeToggle?.let { toggle ->
+                            com.lean.reddittube.ui.tv.TvPanelItem(if (isSubscribed) Icons.Default.Check else Icons.Default.Add, if (isSubscribed) "Subscribed" else "Subscribe") { toggle(post.subreddit.lowercase()) }
+                        },
                         com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Subscriptions, "Open r/${post.subreddit}", closeAfter = true) { onSubredditClick(post.subreddit) },
                         com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide post", closeAfter = true) { onHide(post) }
                     ),

@@ -69,7 +69,7 @@ private enum class NavTabItem(
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
-private fun android.content.Context.findActivity(): android.app.Activity? {
+internal fun android.content.Context.findActivity(): android.app.Activity? {
     var ctx = this
     while (ctx is android.content.ContextWrapper) {
         if (ctx is android.app.Activity) return ctx
@@ -198,7 +198,7 @@ fun HomeScreen(
                     },
                     onCommentClick = { post -> activeCommentPost = post },
                     onLoadMore = { viewModel.loadMore(true) },
-                    onRefresh = { viewModel.refreshExplore() },
+                    onRefresh = { viewModel.refreshExplore(forceRefresh = true) },
                     onRemoveVideo = viewModel::hidePost,
                     onScrollDirection = { bottomBarVisible = !it },
                     isLoadingMore = (exploreState as? MainScreenUiState.Success)?.isLoadingMore ?: false
@@ -213,7 +213,7 @@ fun HomeScreen(
                     },
                     onCommentClick = { post -> activeCommentPost = post },
                     onLoadMore = { viewModel.loadMore(false) },
-                    onRefresh = { viewModel.refreshSubscribed(subscribedSubreddits.sorted().joinToString("+")) },
+                    onRefresh = { viewModel.refreshSubscribed(subscribedSubreddits.sorted().joinToString("+"), forceRefresh = true) },
                     onRemoveVideo = viewModel::hidePost,
                     onScrollDirection = { bottomBarVisible = !it },
                     isLoadingMore = (subscribedState as? MainScreenUiState.Success)?.isLoadingMore ?: false
@@ -800,7 +800,8 @@ fun VideoCard(
     onClick: () -> Unit,
     onSubredditClick: (String) -> Unit = {},
     onCommentClick: (RedditPost) -> Unit = {},
-    onRemoveVideo: (RedditPost) -> Unit = {}
+    /** Long press hides the card; null for lists that cannot remove it. */
+    onRemoveVideo: ((RedditPost) -> Unit)? = null
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
@@ -834,7 +835,7 @@ fun VideoCard(
                             tryAwaitRelease()
                             isPressed = false
                         },
-                        onLongPress = {
+                        onLongPress = if (onRemoveVideo == null) null else { _ ->
                             if (!isHiding) {
                                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                 isHiding = true

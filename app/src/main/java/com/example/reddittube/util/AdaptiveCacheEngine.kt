@@ -4,6 +4,21 @@ import android.os.SystemClock
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ln
 
+/** Memory for decoded thumbnails: memoryClass / 8 (/ 16 on low-RAM devices), kept within 16..48 MB. */
+fun thumbnailCacheBytes(memoryClassMb: Int, lowRam: Boolean): Int =
+    (memoryClassMb / (if (lowRam) 16 else 8)).coerceIn(16, 48) * 1024 * 1024
+
+/**
+ * inSampleSize for a cell: the largest power of two that still covers it, never below [base]
+ * (the thumbnail quality setting), so a decode never takes more memory than the setting allows.
+ */
+fun thumbnailSample(width: Int, height: Int, base: Int, cellW: Int, cellH: Int): Int {
+    if (cellW <= 0 || cellH <= 0) return base
+    var sample = 1
+    while (width / (sample * 2) >= cellW && height / (sample * 2) >= cellH) sample *= 2
+    return maxOf(base, sample)
+}
+
 /**
  * Adaptive Dynamic Cache Engine
  * Uses Heap-Aware Capacity Sizing and Time-Decayed Frequency-Recency Priority Score S(i):

@@ -78,6 +78,7 @@ fun TvPlayerPanel(
             .fillMaxHeight()
             .width(300.dp)
             .background(SurfaceBar.copy(alpha = 0.96f))
+            .closeOnBack(onClose)
             .focusRequester(holder)
             .onFocusChanged { rowFocused = it.hasFocus && !it.isFocused }
             .focusable()
@@ -133,6 +134,17 @@ fun TvPlayerPanel(
             }
         }
     }
+}
+
+/**
+ * Closes a panel on Back. Before Android 13 (most TVs) Back arrives as a key, and Compose's focus system
+ * takes it to step out of the focused row, so a BackHandler never sees it. Escape takes the same path.
+ */
+fun Modifier.closeOnBack(onClose: () -> Unit): Modifier = onPreviewKeyEvent { e ->
+    val back = e.key == Key.Back || e.key == Key.Escape
+    // Acts on release, so the key up does not reach the screen behind
+    if (back && e.type == KeyEventType.KeyUp) onClose()
+    back
 }
 
 /** A full-screen window that holds a side column, so covered content cannot take the focus. Back closes it. */

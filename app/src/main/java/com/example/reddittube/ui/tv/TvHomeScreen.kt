@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Job
 import androidx.compose.runtime.rememberCoroutineScope
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.ui.platform.LocalContext
 import androidx.activity.compose.BackHandler
@@ -50,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,6 +90,7 @@ import com.lean.reddittube.ui.main.LibraryPage
 import com.lean.reddittube.ui.main.MainScreenUiState
 import com.lean.reddittube.ui.main.MainScreenViewModel
 import com.lean.reddittube.ui.main.SearchPage
+import com.lean.reddittube.ui.main.findActivity
 import com.lean.reddittube.ui.main.components.CommentsBottomSheet
 import com.lean.reddittube.ui.main.components.SupportDialog
 import com.lean.reddittube.ui.main.components.shouldShowSupportDialog
@@ -164,7 +167,11 @@ fun TvHomeScreen(
     // A subreddit opened from Search or Library: focus its first video once loaded
     val scope = rememberCoroutineScope()
     var firstVideoJob by remember { mutableStateOf<Job?>(null) }
+    // The tab a subreddit was opened from: Back returns there, like on the phone
+    var originPage by rememberSaveable { mutableStateOf<Int?>(null) }
+    var lastBackPress by remember { mutableLongStateOf(0L) }
     val openSubreddit: (String) -> Unit = { sub ->
+        if (page != TvTab.EXPLORE.ordinal) originPage = page
         // Until the new feed arrives the state still holds the previous one
         val previous = viewModel.exploreState.value.takeIf { sub != viewModel.exploreQuery }
         viewModel.refreshExplore(sub)
@@ -182,7 +189,8 @@ fun TvHomeScreen(
 
     LaunchedEffect(Unit) {
         if (exploreState is MainScreenUiState.Loading) viewModel.refreshExplore()
-        if (subscribed.isNotEmpty() && subscribedState is MainScreenUiState.Loading) {
+        // With no subscriptions this shows the "No subscribed subreddits" message instead of loading forever
+        if (subscribedState is MainScreenUiState.Loading) {
             viewModel.refreshSubscribed(subscribed.sorted().joinToString("+"))
         }
     }
@@ -196,11 +204,26 @@ fun TvHomeScreen(
         }
     }
 
-    // Back leaves a subreddit feed or any other tab first; only then does it exit the app.
+    // Back leaves a subreddit feed or any other tab first; only then does a second press exit the app.
     // The focused item goes away with the page, so the focus is moved along.
-    BackHandler(enabled = page != 0 || customExplore) {
-        if (page != 0) { page = 0; railFocus[0].requestFocus() }
-        else openSubreddit(MainScreenViewModel.DEFAULT_EXPLORE_FEED)
+    BackHandler {
+        val origin = originPage
+        when {
+            page != 0 -> { page = 0; railFocus[0].requestFocus() }
+            customExplore && origin != null -> {
+                originPage = null
+                firstVideoJob?.cancel()
+                viewModel.refreshExplore(MainScreenViewModel.DEFAULT_EXPLORE_FEED)
+                page = origin
+                railFocus[origin].requestFocus()
+            }
+            customExplore -> openSubreddit(MainScreenViewModel.DEFAULT_EXPLORE_FEED)
+            System.currentTimeMillis() - lastBackPress < 2000L -> appContext.findActivity()?.finish()
+            else -> {
+                lastBackPress = System.currentTimeMillis()
+                Toast.makeText(appContext, "Press Back again to exit", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     val openPlayer: (List<RedditPost>, Int, String) -> Unit = { list, index, feed ->
@@ -276,12 +299,13 @@ fun TvHomeScreen(
                 )
                 }
             }
-            KeptGrid(TvTab.LIBRARY) { _ ->
+            KeptGrid(TvTab.LIBRARY) { shown ->
                 LibraryPage(
                     viewModel = viewModel,
                     onItemClick = { list, i -> openPlayer(list, i, "other") },
                     onSubredditClick = openSubreddit,
-                    onCommentClick = { commentPost = it }
+                    onCommentClick = { commentPost = it },
+                    columns = remember(shown) { tvColumns(appContext) }
                 )
             }
             if (page == TvTab.SETTINGS.ordinal) TvSettingsScreen(Modifier.fillMaxSize())
@@ -360,25 +384,32 @@ private fun TvFeedGrid(
     val columns = remember(shown) { tvColumns(context) }
     // The grid fills the page behind Sort and Refresh, so focus search finds nothing "below" them
     val gridFocus = remember { FocusRequester() }
+    val refreshFocus = remember { FocusRequester() }
+    // The message's button leaves with the message: move focus to the header Refresh first
+    val refreshKeepingFocus = { refreshFocus.requestFocus(); onRefresh() }
     Box(modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp)) {
         when (state) {
             is MainScreenUiState.Loading -> Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(color = Color.White) }
-            is MainScreenUiState.Error -> Column(Modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
-                Text(state.throwable.message ?: "Something went wrong", color = TextSecondary, fontSize = 16.sp)
-                Spacer(Modifier.size(16.dp))
-                MinimalButton(onClick = onRefresh, label = "Retry") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
-            }
-            is MainScreenUiState.Success -> {
+            is MainScreenUiState.Error -> TvFeedMessage(state.throwable.message ?: "Something went wrong", "Retry", refreshKeepingFocus)
+            // gridFocus stays attached: Down from Sort and Refresh asks for it
+            is MainScreenUiState.Success -> if (state.data.isEmpty()) {
+                TvFeedMessage("No videos available", "Refresh", refreshKeepingFocus, Modifier.focusRequester(gridFocus).focusGroup())
+            } else {
                 // New list for another subreddit starts at the top, although the grid stays composed
                 val gridState = key(title) { rememberLazyGridState() }
-                val nearEnd by remember {
+                val nearEnd by remember(gridState) {
                     derivedStateOf {
                         val total = gridState.layoutInfo.totalItemsCount
                         val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
                         total > 0 && last >= total - 6
                     }
                 }
-                LaunchedEffect(nearEnd, state.data.size) { if (nearEnd) onLoadMore() }
+                // A page of only known posts leaves the list as it was, so ask again when it finishes. A failed
+                // page looks the same: 3 tries, renewed when the list changes or the end is scrolled to again.
+                val loadTries = remember(gridState, state.data.size, nearEnd) { intArrayOf(0) }
+                LaunchedEffect(gridState, nearEnd, state.data.size, state.isLoadingMore) {
+                    if (nearEnd && !state.isLoadingMore && loadTries[0]++ < 3) onLoadMore()
+                }
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(columns),
@@ -393,6 +424,7 @@ private fun TvFeedGrid(
                             // The hidden card held the focus: hand it to its neighbour
                             val i = state.data.indexOf(post)
                             tvFocusPostId = (state.data.getOrNull(i + 1) ?: state.data.getOrNull(i - 1))?.id
+                            if (tvFocusPostId == null) refreshFocus.requestFocus()
                             onHide(post)
                         })
                     }
@@ -411,8 +443,17 @@ private fun TvFeedGrid(
             Spacer(Modifier.weight(1f))
             MinimalButton(modifier = pill, onClick = onSort, label = "Sort") { Icon(Icons.Filled.Sort, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
             Spacer(Modifier.width(12.dp))
-            MinimalButton(modifier = pill, onClick = onRefresh, label = "Refresh") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+            MinimalButton(modifier = pill.focusRequester(refreshFocus), onClick = onRefresh, label = "Refresh") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
         }
+    }
+}
+
+@Composable
+private fun TvFeedMessage(message: String, action: String, onRefresh: () -> Unit, modifier: Modifier = Modifier) {
+    Column(modifier.fillMaxSize(), Arrangement.Center, Alignment.CenterHorizontally) {
+        Text(message, color = TextSecondary, fontSize = 16.sp)
+        Spacer(Modifier.size(16.dp))
+        MinimalButton(onClick = onRefresh, label = action) { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
     }
 }
 
@@ -450,11 +491,10 @@ internal fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: (() -> U
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
             ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize())
-            if (post.duration > 0) {
-                Text(
-                    formatDuration(post.duration), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp).background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)
-                )
+            Row(Modifier.align(Alignment.BottomEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val badge = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)
+                if (post.over18) Text("18+", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = badge)
+                if (post.duration > 0) Text(formatDuration(post.duration), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = badge)
             }
         }
         Column(Modifier.padding(10.dp)) {

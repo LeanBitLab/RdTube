@@ -2,11 +2,19 @@ package com.lean.reddittube.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Collections
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 import org.mockito.Mockito
 
@@ -181,5 +189,98 @@ class MediaModeParseTest {
     @Test fun `default mode keeps the old cache keys`() {
         assertEquals("", MediaMode.cacheSuffix(MediaMode.GIFS))
         assertNotEquals(MediaMode.cacheSuffix(MediaMode.VIDEOS), MediaMode.cacheSuffix(MediaMode.ALL))
+    }
+}
+
+class DataRepositoryRequestTest {
+    private class FakeConnection(
+        url: String, private val code: Int, private val body: String, private val headers: Map<String, String>
+    ) : HttpURLConnection(URL(url)) {
+        override fun connect() {}
+        override fun disconnect() {}
+        override fun usingProxy() = false
+        override fun getResponseCode() = code
+        override fun getInputStream() = body.byteInputStream()
+        override fun getHeaderField(name: String?): String? =
+            if (name == "Retry-After" && code == 429) "60" else headers[name]
+    }
+
+    private val requests: MutableList<String> = Collections.synchronizedList(mutableListOf())
+
+    /** A repository with a valid saved token; [respond] gives status and body for each URL. */
+    private fun repo(
+        headers: Map<String, String> = emptyMap(), respond: (String) -> Pair<Int, String>
+    ): DefaultDataRepository {
+        val prefs = Mockito.mock(SharedPreferences::class.java)
+        Mockito.`when`(prefs.getString(Mockito.any(), Mockito.any())).thenReturn("token")
+        Mockito.`when`(prefs.getLong(Mockito.any(), Mockito.anyLong())).thenReturn(Long.MAX_VALUE)
+        val ctx = Mockito.mock(Context::class.java)
+        Mockito.`when`(ctx.getSharedPreferences(Mockito.any(), Mockito.anyInt())).thenReturn(prefs)
+        return DefaultDataRepository(ctx) { url ->
+            requests.add(url)
+            respond(url).let { (code, body) -> FakeConnection(url, code, body, headers) }
+        }
+    }
+
+    private fun page(after: String?, vararg ids: String) = 200 to JSONObject().put("data", JSONObject()
+        .put("after", after ?: JSONObject.NULL)
+        .put("children", JSONArray(ids.map { id ->
+            JSONObject().put("data", JSONObject("""{"id":"$id","title":"t","subreddit":"videos","is_video":true,
+                "secure_media":{"reddit_video":{"fallback_url":"https://v.redd.it/$id/DASH_720.mp4","duration":12}}}"""))
+        }))).toString()
+
+    // Real time, below the 60s Retry-After: a request that waits for it fails the test
+    private fun <T> run(block: suspend () -> T): T = runBlocking { withTimeout(10_000) { block() } }
+
+    @Test
+    fun `requests are paced only when quota is low`() {
+        assertEquals(200L, pacedGapMs(null, 60_000))
+        assertEquals(200L, pacedGapMs(90.0, 600_000))
+        assertEquals(200L, pacedGapMs(6.0, 0)) // window already reset
+        assertEquals(2_000L, pacedGapMs(10.0, 10_000))
+        assertEquals(5_000L, pacedGapMs(0.0, 600_000))
+    }
+
+    @Test
+    fun `quota headers slow the next request`() {
+        val times = Collections.synchronizedList(mutableListOf<Long>())
+        val repo = repo(mapOf("X-Ratelimit-Remaining" to "6.0", "X-Ratelimit-Reset" to "1")) {
+            times.add(System.currentTimeMillis())
+            page(null, "v1")
+        }
+        run { repo.fetchRedditVideos("a+b+c").first(); repo.fetchRedditVideos("a+b+c").first() }
+        assert(times[1] - times[0] >= 900) { "gap was ${times[1] - times[0]} ms" }
+    }
+
+    @Test
+    fun `rate limited feed fails at once without fallback requests`() {
+        val repo = repo { 429 to "" }
+        assertThrows(RedditError.RateLimited::class.java) { run { repo.fetchRedditVideos("a+b+c").first() } }
+        assertEquals(1, requests.size)
+    }
+
+    @Test
+    fun `failed searches throw instead of returning no results`() {
+        listOf(429 to RedditError.RateLimited::class.java, 500 to RedditError.NetworkError::class.java).forEach { (code, error) ->
+            val repo = repo { code to "" }
+            assertThrows(error) { run { repo.searchRedditVideosPaged("cats").first() } }
+            assertThrows(error) { run { repo.searchSubredditsPaged("cats").first() } }
+        }
+        // Positive control: a search that really finds nothing is a result
+        assertEquals(emptyList<RedditPost>(), run { repo { page(null) }.searchRedditVideosPaged("cats").first() }.posts)
+    }
+
+    @Test
+    fun `failed first page does not mark the end of the feed`() {
+        val repo = repo { url -> if ("/search.json" in url) page(null, "a1") else 500 to "" }
+        assertEquals(1, run { repo.fetchRedditVideos("videos").first() }.size)
+        assertEquals(emptyMap<String, String?>(), repo.getAfterMap())
+    }
+
+    @Test
+    fun `last page marks the end of the feed`() {
+        val repo = repo { page(null, "a1") }
+        run { repo.fetchRedditVideos("videos").first() }
+        assertEquals(mapOf<String, String?>("videos" to null), repo.getAfterMap())
     }
 }

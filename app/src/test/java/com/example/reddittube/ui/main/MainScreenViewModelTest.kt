@@ -26,7 +26,10 @@ class FakeRepository(
     private val afterMap: () -> Map<String, String?> = { emptyMap() },
     private val onSaveAfterMap: (Map<String, String?>) -> Unit = {},
     private val videoSearchResult: (String, String) -> Flow<com.lean.reddittube.data.SearchVideosResult> = { _, _ -> flowOf(com.lean.reddittube.data.SearchVideosResult(emptyList(), null)) },
-    private val videoSearchResultWithSub: ((String, String, String?) -> Flow<com.lean.reddittube.data.SearchVideosResult>)? = null
+    private val videoSearchResultWithSub: ((String, String, String?) -> Flow<com.lean.reddittube.data.SearchVideosResult>)? = null,
+    // (query, after): for paging tests
+    private val videoPage: ((String, String?) -> Flow<com.lean.reddittube.data.SearchVideosResult>)? = null,
+    private val subredditPage: ((String, String?) -> Flow<com.lean.reddittube.data.SearchSubredditsResult>)? = null
 ) : DataRepository {
     val mockPrefs: SharedPreferences = Mockito.mock(SharedPreferences::class.java).also { prefs ->
         Mockito.`when`(prefs.getStringSet(Mockito.any(), Mockito.any())).thenReturn(emptySet())
@@ -47,12 +50,12 @@ class FakeRepository(
     override fun getContext(): Context = mockContext
     override fun fetchRedditVideos(subreddits: String, sort: String, feed: String) = fetchResult()
     override fun searchSubreddits(query: String) = searchResult()
-    override fun searchSubredditsPaged(query: String, after: String?): Flow<com.lean.reddittube.data.SearchSubredditsResult> = kotlinx.coroutines.flow.flow {
+    override fun searchSubredditsPaged(query: String, after: String?): Flow<com.lean.reddittube.data.SearchSubredditsResult> = subredditPage?.invoke(query, after) ?: kotlinx.coroutines.flow.flow {
         searchResult().collect { emit(com.lean.reddittube.data.SearchSubredditsResult(it, null)) }
     }
     override fun searchRedditVideos(query: String, sort: String, subreddit: String?) = flowOf(emptyList<RedditPost>())
     override fun searchRedditVideosPaged(query: String, sort: String, after: String?, subreddit: String?): Flow<com.lean.reddittube.data.SearchVideosResult> =
-        videoSearchResultWithSub?.invoke(query, sort, subreddit) ?: videoSearchResult(query, sort)
+        videoPage?.invoke(query, after) ?: videoSearchResultWithSub?.invoke(query, sort, subreddit) ?: videoSearchResult(query, sort)
     override fun fetchMoreVideos(subreddits: String, afterMap: Map<String, String?>, sort: String, feed: String) = fetchMoreResult()
     override fun fetchPostComments(subreddit: String, postId: String): Flow<List<com.lean.reddittube.data.RedditComment>> = flowOf(emptyList())
     override fun getAfterMap(feed: String): Map<String, String?> = afterMap()
@@ -356,5 +359,176 @@ class MainScreenViewModelTest {
         assert(liked.size == 2)
         assert(liked[0].id == "like_2")
         assert(liked[1].id == "like_1")
+    }
+
+    private fun post(id: String) = RedditPost(id, id, "test", "author", 1, "/r/test/$id", "url", "url", "", "")
+    private fun videos(after: String?, vararg ids: String) = com.lean.reddittube.data.SearchVideosResult(ids.map { post(it) }, after)
+    private fun subs(after: String?, vararg names: String) = com.lean.reddittube.data.SearchSubredditsResult(names.toList(), after)
+
+    @Test
+    fun `search paging stops when the cursor is null`() = runTest(testDispatcher) {
+        val videoCursors = mutableListOf<String?>()
+        val subCursors = mutableListOf<String?>()
+        val repo = FakeRepository(
+            videoPage = { _, after -> videoCursors.add(after); flowOf(if (after == null) videos("c1", "v1") else videos(null, "v2")) },
+            subredditPage = { _, after -> subCursors.add(after); flowOf(if (after == null) subs("s1", "cats") else subs(null, "dogs")) }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.searchVideos("cats", immediate = true)
+        viewModel.searchSubreddits("cats", immediate = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        repeat(3) {
+            viewModel.loadMoreVideos()
+            viewModel.loadMoreSubreddits()
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
+
+        assert(videoCursors == listOf(null, "c1")) { "got $videoCursors" }
+        assert(subCursors == listOf(null, "s1")) { "got $subCursors" }
+        assert(viewModel.videoSearchResults.value.map { it.id } == listOf("v1", "v2"))
+        assert(viewModel.searchResults.value == listOf("cats", "dogs"))
+    }
+
+    @Test
+    fun `failed loadMore waits before the next try and a refresh clears the wait`() = runTest(testDispatcher) {
+        var calls = 0
+        val cursors = mapOf<String, String?>("test" to "t3_a")
+        val repo = FakeRepository(
+            fetchResult = { flowOf(listOf(post("id_1"))) },
+            fetchMoreResult = { calls++; flowOf(FetchMoreResult(emptyList(), cursors)) },
+            afterMap = { cursors }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.runCurrent()
+
+        repeat(3) { viewModel.loadMore(true); testDispatcher.scheduler.runCurrent() }
+        assert(calls == 1) { "retried at once: $calls" }
+        fun loading() = (viewModel.exploreState.value as MainScreenUiState.Success).isLoadingMore
+        assert(loading())
+
+        // The flag clearing after the wait is what makes the UI ask again without a scroll
+        testDispatcher.scheduler.advanceTimeBy(60_000)
+        assert(!loading())
+        viewModel.loadMore(true)
+        testDispatcher.scheduler.runCurrent()
+        assert(calls == 2) { "no retry after the wait: $calls" }
+
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.runCurrent()
+        viewModel.loadMore(true)
+        testDispatcher.scheduler.runCurrent()
+        assert(calls == 3) { "refresh did not clear the wait: $calls" }
+    }
+
+    @Test
+    fun `loadMore without video posts continues when the cursor moved`() = runTest(testDispatcher) {
+        var cursors = mapOf<String, String?>("test" to "0")
+        var calls = 0
+        val repo = FakeRepository(
+            fetchResult = { flowOf(listOf(post("id_1"))) },
+            fetchMoreResult = { calls++; flowOf(FetchMoreResult(emptyList(), mapOf("test" to "$calls"))) },
+            afterMap = { cursors },
+            onSaveAfterMap = { cursors = it }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.runCurrent()
+        repeat(2) { viewModel.loadMore(true); testDispatcher.scheduler.runCurrent() }
+        assert(calls == 2) { "got $calls" }
+    }
+
+    @Test
+    fun `failed search loadMore keeps its cursor and waits`() = runTest(testDispatcher) {
+        val cursors = mutableListOf<String?>()
+        val repo = FakeRepository(videoPage = { _, after ->
+            cursors.add(after)
+            if (after == null) flowOf(videos("c1", "v1")) else flow { throw RedditError.NetworkError("Timeout") }
+        })
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.searchVideos("cats", immediate = true)
+        testDispatcher.scheduler.runCurrent()
+        repeat(3) { viewModel.loadMoreVideos(); testDispatcher.scheduler.runCurrent() }
+        assert(cursors == listOf(null, "c1")) { "got $cursors" }
+
+        testDispatcher.scheduler.advanceTimeBy(60_000)
+        viewModel.loadMoreVideos()
+        testDispatcher.scheduler.runCurrent()
+        assert(cursors == listOf(null, "c1", "c1")) { "got $cursors" }
+        assert(viewModel.videoSearchResults.value.map { it.id } == listOf("v1"))
+    }
+
+    @Test
+    fun `incomplete subreddit search is not cached`() = runTest(testDispatcher) {
+        var calls = 0
+        val repo = FakeRepository(subredditPage = { _, _ -> calls++; flowOf(subs(null, "cats").copy(complete = calls > 1)) })
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        repeat(3) {
+            viewModel.searchSubreddits("cats", immediate = true)
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
+        assert(calls == 2) { "got $calls" }
+    }
+
+    @Test
+    fun `returning to a cached feed restores its own cursors`() = runTest(testDispatcher) {
+        val loaded = ArrayDeque(listOf(mapOf<String, String?>("default" to "t3_d"), mapOf<String, String?>("funny" to null)))
+        var cursors = emptyMap<String, String?>()
+        val repo = FakeRepository(
+            fetchResult = { cursors = loaded.removeFirst(); flowOf(listOf(post("id_1"))) },
+            afterMap = { cursors },
+            onSaveAfterMap = { cursors = it }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        listOf(MainScreenViewModel.DEFAULT_EXPLORE_FEED, "funny", MainScreenViewModel.DEFAULT_EXPLORE_FEED).forEach {
+            viewModel.refreshExplore(it)
+            testDispatcher.scheduler.advanceUntilIdle()
+        }
+        assert(loaded.isEmpty())
+        assert(cursors == mapOf<String, String?>("default" to "t3_d")) { "got $cursors" }
+    }
+
+    @Test
+    fun `an old search page does not overwrite a newer search`() = runTest(testDispatcher) {
+        val repo = FakeRepository(
+            videoPage = { query, after ->
+                flow { if (after != null) kotlinx.coroutines.delay(5000); emit(videos("c_$query", "${query}_$after")) }
+            },
+            subredditPage = { query, after ->
+                flow { if (after != null) kotlinx.coroutines.delay(5000); emit(subs("c_$query", "${query}_$after")) }
+            }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.searchVideos("cats", immediate = true)
+        viewModel.searchSubreddits("cats", immediate = true)
+        testDispatcher.scheduler.runCurrent()
+        viewModel.loadMoreVideos()
+        viewModel.loadMoreSubreddits()
+        testDispatcher.scheduler.runCurrent()
+        assert(viewModel.isVideoSearchingMore.value && viewModel.isSubredditSearchingMore.value)
+
+        viewModel.searchVideos("dogs", immediate = true)
+        viewModel.searchSubreddits("dogs", immediate = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assert(viewModel.videoSearchResults.value.map { it.id } == listOf("dogs_null"))
+        assert(viewModel.searchResults.value == listOf("dogs_null"))
+        assert(!viewModel.isVideoSearchingMore.value && !viewModel.isSubredditSearchingMore.value)
+    }
+
+    @Test
+    fun `hidden post does not come back from the memory feed cache`() = runTest(testDispatcher) {
+        var fetches = 0
+        val repo = FakeRepository(fetchResult = { fetches++; flowOf(listOf(post("id_1"), post("id_2"))) })
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+        viewModel.hidePost(post("id_1"))
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        assert(fetches == 1) { "expected the cached feed" }
+        val data = (viewModel.exploreState.value as MainScreenUiState.Success).data
+        assert(data.map { it.id } == listOf("id_2")) { "got ${data.map { it.id }}" }
     }
 }

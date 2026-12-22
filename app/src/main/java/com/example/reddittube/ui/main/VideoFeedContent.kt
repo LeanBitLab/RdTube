@@ -126,8 +126,9 @@ fun VideoFeedContent(
         }
     }
 
-    LaunchedEffect(pagerState.currentPage, distinctData) {
-        val currentPost = distinctData.getOrNull(pagerState.currentPage)
+    // Keyed on the post, not the list: load-more must not mute a video the user unmuted
+    val currentPost = distinctData.getOrNull(pagerState.currentPage)
+    LaunchedEffect(currentPost?.id) {
         if (currentPost != null && autoMuteNsfw && currentPost.over18) {
             isMuted = true
         }
@@ -197,6 +198,8 @@ fun VideoFeedContent(
                             isLiked = distinctData[pageIndex].id in likedIds,
                             onLike = onLike,
                             onHide = { post -> onRemoveVideo(post); onNext() },
+                            isSubscribed = distinctData[pageIndex].subreddit.lowercase() in subscribedSet,
+                            onSubscribeToggle = onSubscribeToggle,
                             onCommentClick = onCommentClick,
                             onSubredditClick = onSubredditClick,
                             onBack = onBack

@@ -71,6 +71,7 @@ class MainScreenViewModel(
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<K, V>?) = size > max
         }
         private const val CACHE_STALE_DURATION_MS = 5 * 60 * 1000L // 5 minutes
+        private const val LOAD_MORE_COOLDOWN_MS = 10_000L
     }
 
     var exploreQuery = DEFAULT_EXPLORE_FEED
@@ -269,6 +270,8 @@ class MainScreenViewModel(
     private var currentSubredditSearchQuery: String = ""
 
     fun searchSubreddits(query: String, immediate: Boolean = false) {
+        resetLoadMore("search_subreddits")
+        _isSubredditSearchingMore.value = false
         val trimmed = query.trim().lowercase().removePrefix("r/")
         if (trimmed.length < 2) { 
             searchJob?.cancel()
@@ -296,13 +299,14 @@ class MainScreenViewModel(
             }
             try {
                 dataRepository.searchSubredditsPaged(trimmed, null).collect { result ->
-                    searchCache[trimmed] = PagedSubredditCache(result.subreddits, result.after)
+                    if (result.complete) searchCache[trimmed] = PagedSubredditCache(result.subreddits, result.after)
                     subredditSearchAfter = result.after
                     _searchResults.value = result.subreddits
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                showError(e)
                 _searchResults.value = emptyList()
             } finally {
                 if (isActive) _isSubredditSearching.value = false
@@ -313,24 +317,25 @@ class MainScreenViewModel(
     fun loadMoreSubreddits() {
         val query = currentSubredditSearchQuery
         val currentList = _searchResults.value
-        val after = subredditSearchAfter ?: currentList.lastOrNull()?.let { "t5_$it" }
-        if (query.length < 2 || _isSubredditSearchingMore.value || currentList.isEmpty()) return
+        val after = subredditSearchAfter ?: return  // no more pages
+        if (query.length < 2 || _isSubredditSearchingMore.value || _isSubredditSearching.value || currentList.isEmpty()) return
 
-        viewModelScope.launch {
+        loadMoreJobs["search_subreddits"] = viewModelScope.launch {
             _isSubredditSearchingMore.value = true
             try {
                 dataRepository.searchSubredditsPaged(query, after).collect { result ->
-                    if (result.after != null) {
-                        subredditSearchAfter = result.after
-                    }
+                    subredditSearchAfter = result.after
                     val updated = (currentList + result.subreddits).distinct()
-                    searchCache[query] = PagedSubredditCache(updated, subredditSearchAfter)
+                    searchCache[query] = PagedSubredditCache(updated, result.after)
                     _searchResults.value = updated
                 }
-            } catch (_: Exception) {
-                // Ignore failure
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showError(e)
+                delay(LOAD_MORE_COOLDOWN_MS)
             } finally {
-                _isSubredditSearchingMore.value = false
+                if (isActive) _isSubredditSearchingMore.value = false
             }
         }
     }
@@ -343,6 +348,8 @@ class MainScreenViewModel(
     private var currentVideoSearchSubreddit: String? = null
 
     fun searchVideos(query: String, sort: String = "relevance", immediate: Boolean = false, subreddit: String? = null) {
+        resetLoadMore("search_videos")
+        _isVideoSearchingMore.value = false
         val trimmed = query.trim()
         val cleanSub = subreddit?.trim()?.removePrefix("r/")?.takeIf { it.isNotEmpty() }
         if (trimmed.length < 2) {
@@ -375,14 +382,14 @@ class MainScreenViewModel(
             }
             try {
                 dataRepository.searchRedditVideosPaged(trimmed, sort, null, cleanSub).collect { result ->
-                    val afterCursor = result.after ?: result.posts.lastOrNull()?.let { "t3_${it.id}" }
-                    videoSearchCache[cacheKey] = PagedVideoCache(result.posts, afterCursor)
-                    videoSearchAfter = afterCursor
+                    videoSearchCache[cacheKey] = PagedVideoCache(result.posts, result.after)
+                    videoSearchAfter = result.after
                     _videoSearchResults.value = result.posts
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                showError(e)
                 _videoSearchResults.value = emptyList()
             } finally {
                 if (isActive) _isVideoSearching.value = false
@@ -395,25 +402,27 @@ class MainScreenViewModel(
         val sort = currentVideoSearchSort
         val sub = currentVideoSearchSubreddit
         val currentList = _videoSearchResults.value
-        val after = videoSearchAfter ?: currentList.lastOrNull()?.let { "t3_${it.id}" }
+        val after = videoSearchAfter ?: return  // no more pages
         if (query.length < 2 || _isVideoSearchingMore.value || _isVideoSearching.value || currentList.isEmpty()) return
 
         val cacheKey = (if (sub != null) "$sub:$query:$sort" else "$query:$sort") + mediaModeSuffix()
 
-        viewModelScope.launch {
+        loadMoreJobs["search_videos"] = viewModelScope.launch {
             _isVideoSearchingMore.value = true
             try {
                 dataRepository.searchRedditVideosPaged(query, sort, after, sub).collect { result ->
-                    val nextCursor = result.after ?: result.posts.lastOrNull()?.let { "t3_${it.id}" } ?: after
-                    videoSearchAfter = nextCursor
+                    videoSearchAfter = result.after
                     val updated = (currentList + result.posts).distinctBy { it.id }
-                    videoSearchCache[cacheKey] = PagedVideoCache(updated, nextCursor)
+                    videoSearchCache[cacheKey] = PagedVideoCache(updated, result.after)
                     _videoSearchResults.value = updated
                 }
-            } catch (_: Exception) {
-                // Ignore failure
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showError(e)
+                delay(LOAD_MORE_COOLDOWN_MS)
             } finally {
-                _isVideoSearchingMore.value = false
+                if (isActive) _isVideoSearchingMore.value = false
             }
         }
     }
@@ -426,6 +435,8 @@ class MainScreenViewModel(
     }
 
     fun searchSubredditVideos(subreddit: String, query: String, sort: String = "relevance", immediate: Boolean = false) {
+        resetLoadMore("search_in_subreddit")
+        _isSubredditSearchingMore.value = false
         val trimmed = query.trim()
         val cleanSub = subreddit.trim().removePrefix("r/")
         if (trimmed.length < 2 || cleanSub.isEmpty()) {
@@ -457,14 +468,14 @@ class MainScreenViewModel(
             }
             try {
                 dataRepository.searchRedditVideosPaged(trimmed, sort, null, cleanSub).collect { result ->
-                    val afterCursor = result.after ?: result.posts.lastOrNull()?.let { "t3_${it.id}" }
-                    inSubredditSearchCache[cacheKey] = PagedVideoCache(result.posts, afterCursor)
-                    inSubredditSearchAfter = afterCursor
+                    inSubredditSearchCache[cacheKey] = PagedVideoCache(result.posts, result.after)
+                    inSubredditSearchAfter = result.after
                     _subredditSearchResults.value = result.posts
                 }
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                showError(e)
                 _subredditSearchResults.value = emptyList()
             } finally {
                 if (isActive) _isSubredditSearching.value = false
@@ -476,28 +487,31 @@ class MainScreenViewModel(
         val sub = currentInSubredditSearchTarget
         val query = currentInSubredditSearchQuery
         val currentList = _subredditSearchResults.value
-        val after = inSubredditSearchAfter ?: currentList.lastOrNull()?.let { "t3_${it.id}" }
+        val after = inSubredditSearchAfter ?: return  // no more pages
         if (query.length < 2 || sub.isEmpty() || _isSubredditSearchingMore.value || _isSubredditSearching.value || currentList.isEmpty()) return
 
-        viewModelScope.launch {
+        loadMoreJobs["search_in_subreddit"] = viewModelScope.launch {
             _isSubredditSearchingMore.value = true
             try {
                 dataRepository.searchRedditVideosPaged(query, "relevance", after, sub).collect { result ->
-                    val nextCursor = result.after ?: result.posts.lastOrNull()?.let { "t3_${it.id}" } ?: after
-                    inSubredditSearchAfter = nextCursor
+                    inSubredditSearchAfter = result.after
                     val updated = (currentList + result.posts).distinctBy { it.id }
-                    inSubredditSearchCache["$sub:$query:relevance"] = PagedVideoCache(updated, nextCursor)
+                    inSubredditSearchCache["$sub:$query:relevance"] = PagedVideoCache(updated, result.after)
                     _subredditSearchResults.value = updated
                 }
-            } catch (_: Exception) {
-                // Ignore failure
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                showError(e)
+                delay(LOAD_MORE_COOLDOWN_MS)
             } finally {
-                _isSubredditSearchingMore.value = false
+                if (isActive) _isSubredditSearchingMore.value = false
             }
         }
     }
 
     fun clearSubredditSearch() {
+        resetLoadMore("search_in_subreddit")
         inSubredditSearchJob?.cancel()
         _subredditSearchResults.value = emptyList()
         _isSubredditSearching.value = false
@@ -531,23 +545,35 @@ class MainScreenViewModel(
     private var subscribedJob: Job? = null
     private val loadMoreJobs = mutableMapOf<String, Job>()
 
+    // A failed load keeps its loading flag for LOAD_MORE_COOLDOWN_MS, then clears it: the UI asks again then,
+    // not at once. A refresh or a new search cancels the wait.
+    private fun resetLoadMore(key: String) {
+        loadMoreJobs.remove(key)?.cancel()
+        val feed = when (key) { "explore" -> _exploreState; "subscribed" -> _subscribedState; else -> return }
+        (feed.value as? MainScreenUiState.Success)?.let { if (it.isLoadingMore) feed.value = it.copy(isLoadingMore = false) }
+    }
+
+    // Cursors as they were when a feed was cached: the repository only holds those of the last loaded feed
+    private val feedCursors = lruMap<String, Map<String, String?>>(SEARCH_CACHE_MAX)
+
     fun refreshExplore(query: String = exploreQuery, forceRefresh: Boolean = false) {
         if (query != exploreQuery) {
             setSubredditSearchActive(false)
         }
         exploreQuery = query
         exploreJob?.cancel()
-        loadMoreJobs.remove("explore")?.cancel()
+        resetLoadMore("explore")
         exploreJob = viewModelScope.launch {
             val sortVal = currentSort.value
             val keySort = sortVal + mediaModeSuffix()
             val cacheKey = "explore_${query}_$keySort"
-            val cached = (memoryFeedCache[cacheKey] ?: loadExploreCache(query, keySort).filter { !isHidden(it.id) }).distinctBy { it.id }
+            val cached = (memoryFeedCache[cacheKey] ?: loadExploreCache(query, keySort)).filter { !isHidden(it.id) }.distinctBy { it.id }
             val lastRefresh = lastExploreRefreshTime[cacheKey] ?: 0L
             val isFresh = (System.currentTimeMillis() - lastRefresh) < CACHE_STALE_DURATION_MS
 
             if (cached.isNotEmpty()) {
                 memoryFeedCache[cacheKey] = cached
+                dataRepository.saveAfterMap(feedCursors[cacheKey].orEmpty(), "explore")
                 _exploreState.value = MainScreenUiState.Success(cached)
                 if (!forceRefresh && isFresh) {
                     return@launch
@@ -560,6 +586,7 @@ class MainScreenViewModel(
                     val filtered = posts.filter { !isHidden(it.id) }.distinctBy { it.id }
                     if (filtered.isNotEmpty()) {
                         memoryFeedCache[cacheKey] = filtered
+                        feedCursors[cacheKey] = dataRepository.getAfterMap("explore")
                         lastExploreRefreshTime[cacheKey] = System.currentTimeMillis()
                         _exploreState.value = MainScreenUiState.Success(filtered)
                         saveExploreCache(query, keySort, filtered)
@@ -588,7 +615,7 @@ class MainScreenViewModel(
     fun refreshSubscribed(query: String, forceRefresh: Boolean = false) {
         subscribedQuery = query
         subscribedJob?.cancel()
-        loadMoreJobs.remove("subscribed")?.cancel()
+        resetLoadMore("subscribed")
         subscribedJob = viewModelScope.launch {
             if (query.isEmpty()) {
                 _subscribedState.value = MainScreenUiState.Error(RedditError.Unknown("No subscribed subreddits. Use the search icon to add subreddits."))
@@ -597,12 +624,13 @@ class MainScreenViewModel(
             val sortVal = currentSort.value
             val keySort = sortVal + mediaModeSuffix()
             val cacheKey = "sub_${query}_$keySort"
-            val cached = (memoryFeedCache[cacheKey] ?: loadSubscribedCache(query, keySort).filter { !isHidden(it.id) }).distinctBy { it.id }
+            val cached = (memoryFeedCache[cacheKey] ?: loadSubscribedCache(query, keySort)).filter { !isHidden(it.id) }.distinctBy { it.id }
             val lastRefresh = lastSubscribedRefreshTime[cacheKey] ?: 0L
             val isFresh = (System.currentTimeMillis() - lastRefresh) < CACHE_STALE_DURATION_MS
 
             if (cached.isNotEmpty()) {
                 memoryFeedCache[cacheKey] = cached
+                dataRepository.saveAfterMap(feedCursors[cacheKey].orEmpty(), "subscribed")
                 _subscribedState.value = MainScreenUiState.Success(cached)
                 if (!forceRefresh && isFresh) {
                     return@launch
@@ -615,6 +643,7 @@ class MainScreenViewModel(
                     val filtered = posts.filter { !isHidden(it.id) }.distinctBy { it.id }
                     if (filtered.isNotEmpty()) {
                         memoryFeedCache[cacheKey] = filtered
+                        feedCursors[cacheKey] = dataRepository.getAfterMap("subscribed")
                         lastSubscribedRefreshTime[cacheKey] = System.currentTimeMillis()
                         _subscribedState.value = MainScreenUiState.Success(filtered)
                         saveSubscribedCache(query, keySort, filtered)
@@ -662,6 +691,8 @@ class MainScreenViewModel(
             try {
                 dataRepository.fetchMoreVideos(query, afterMap, currentSort.value, feed).collect { result ->
                     dataRepository.saveAfterMap(result.afterMap, feed)
+                    // No post and no cursor moved: the page failed to load
+                    if (result.posts.isEmpty() && result.afterMap == afterMap) delay(LOAD_MORE_COOLDOWN_MS)
                     val live = liveState() ?: return@collect
                     val existingIds = live.data.mapTo(HashSet()) { it.id }
                     val newPosts = result.posts
@@ -673,6 +704,7 @@ class MainScreenViewModel(
                 throw e
             } catch (e: Exception) {
                 showError(e)
+                delay(LOAD_MORE_COOLDOWN_MS)
                 liveState()?.let { setLive(it.copy(isLoadingMore = false)) }
             }
         }

@@ -1,6 +1,7 @@
 package com.lean.reddittube.ui.main.components
 
 import com.lean.reddittube.ui.tv.isTvMode
+import com.lean.reddittube.ui.tv.closeOnBack
 import com.lean.reddittube.ui.tv.TvSideDialog
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -176,6 +177,7 @@ fun CommentsBottomSheet(
             }
             content(
                 Modifier.width(480.dp).fillMaxHeight().background(Color.Black).padding(top = 16.dp)
+                    .closeOnBack(onDismiss)
                     .onPreviewKeyEvent { e ->
                         val right = e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight
                         if (right) onDismiss()

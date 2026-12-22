@@ -77,7 +77,8 @@ sealed class RedditError(message: String, cause: Throwable? = null) : Exception(
 }
 
 data class SearchVideosResult(val posts: List<RedditPost>, val after: String?)
-data class SearchSubredditsResult(val subreddits: List<String>, val after: String?)
+// complete is false when part of the search failed, so the result must not be cached
+data class SearchSubredditsResult(val subreddits: List<String>, val after: String?, val complete: Boolean = true)
 
 interface DataRepository {
     fun getContext(): Context
@@ -95,18 +96,54 @@ interface DataRepository {
 // batch result plus per-subreddit cursors for infinite scroll
 data class FetchMoreResult(val posts: List<RedditPost>, val afterMap: Map<String, String?>)
 
-class DefaultDataRepository(private val context: Context) : DataRepository {
+private const val MIN_REQUEST_INTERVAL_MS = 200L
+// Longest a request waits for pacing: past this, send it and let a 429 say so
+private const val MAX_PACE_GAP_MS = 5_000L
+// Pacing starts below this many requests left in Reddit's window, and aims to leave the reserve unused
+private const val LOW_QUOTA = 20.0
+private const val QUOTA_RESERVE = 5.0
+
+/** Gap to keep between requests: the minimum while quota is plentiful, else the time left spread over what is left. */
+internal fun pacedGapMs(remaining: Double?, msToReset: Long): Long {
+    if (remaining == null || msToReset <= 0 || remaining >= LOW_QUOTA) return MIN_REQUEST_INTERVAL_MS
+    val spread = (msToReset / (remaining - QUOTA_RESERVE).coerceAtLeast(1.0)).toLong()
+    return spread.coerceIn(MIN_REQUEST_INTERVAL_MS, MAX_PACE_GAP_MS)
+}
+
+class DefaultDataRepository(
+    private val context: Context,
+    // Tests pass canned responses
+    private val openConnection: (String) -> HttpURLConnection = { URL(it).openConnection() as HttpURLConnection }
+) : DataRepository {
     override fun getContext(): Context = context
 
     // Global request throttle to protect against rate limits while permitting rapid bursts
     private val lastRequestTime = AtomicLong(0)
     private val requestMutex = Mutex()
+    // From the last response's X-Ratelimit headers; null until Reddit sends them
+    @Volatile private var quotaRemaining: Double? = null
+    @Volatile private var quotaResetAt = 0L
+
+    private fun readQuota(conn: HttpURLConnection): String {
+        val remaining = conn.getHeaderField("X-Ratelimit-Remaining")?.toDoubleOrNull()
+        val resetS = conn.getHeaderField("X-Ratelimit-Reset")?.toLongOrNull()
+        if (remaining != null && resetS != null) {
+            quotaRemaining = remaining
+            quotaResetAt = System.currentTimeMillis() + resetS * 1000
+        }
+        return "quota used=${conn.getHeaderField("X-Ratelimit-Used")} remaining=$remaining reset=${resetS}s"
+    }
+
     private companion object {
-        const val MIN_REQUEST_INTERVAL_MS = 200L
         const val MAX_RETRIES = 2
+        // A longer Retry-After is reported to the caller instead of blocking it
+        const val MAX_RETRY_WAIT_S = 5L
         // Subreddit names are [A-Za-z0-9_] joined by '+': anything else would change the URL path or query
         val UNSAFE_SUBREDDIT_CHARS = Regex("[^A-Za-z0-9_+]")
     }
+
+    private fun requireToken(): String = RedditOAuthHelper.getOrFetchAccessToken(context)
+        ?: throw RedditError.Unknown("Failed to authenticate with Reddit. Check your connection.")
 
     private fun safeSubs(subreddits: String) = subreddits.replace(UNSAFE_SUBREDDIT_CHARS, "")
 
@@ -138,14 +175,15 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         for (attempt in 0 until MAX_RETRIES) {
             requestMutex.withLock {
                 val now = System.currentTimeMillis()
+                val gap = pacedGapMs(quotaRemaining, quotaResetAt - now)
                 val elapsed = now - lastRequestTime.get()
-                if (elapsed < MIN_REQUEST_INTERVAL_MS) {
-                    delay(MIN_REQUEST_INTERVAL_MS - elapsed)
+                if (elapsed < gap) {
+                    delay(gap - elapsed)
                 }
                 lastRequestTime.set(System.currentTimeMillis())
             }
 
-            val conn = URL(urlStr).openConnection() as HttpURLConnection
+            val conn = openConnection(urlStr)
             try {
                 conn.requestMethod = "GET"
                 conn.setRequestProperty("Authorization", "Bearer $token")
@@ -155,7 +193,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
                 conn.readTimeout = timeout
 
                 val code = conn.responseCode
-                Log.i("RedditRepository", "request $urlStr → $code (attempt ${attempt + 1})")
+                Log.i("RedditRepository", "request $urlStr → $code (attempt ${attempt + 1}), ${readQuota(conn)}")
 
                 if (code == 200) {
                     val stream = if ("gzip".equals(conn.contentEncoding, ignoreCase = true)) {
@@ -169,7 +207,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
                 if (code == 429) {
                     val retryAfter = conn.getHeaderField("Retry-After")?.toLongOrNull() ?: 60L
                     Log.w("RedditRepository", "429 rate limited, Retry-After=${retryAfter}s")
-                    if (attempt < MAX_RETRIES - 1) {
+                    if (attempt < MAX_RETRIES - 1 && retryAfter <= MAX_RETRY_WAIT_S) {
                         delay(retryAfter * 1000)
                         continue
                     }
@@ -254,8 +292,8 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
     }
 
     override fun searchSubredditsPaged(query: String, after: String?): Flow<SearchSubredditsResult> = flow {
-        val token = RedditOAuthHelper.getOrFetchAccessToken(context)
-        if (token == null) { emit(SearchSubredditsResult(emptyList(), null)); return@flow }
+        val token = requireToken()
+        var error: RedditError? = null
         val results = mutableListOf<String>()
         val seenNames = mutableSetOf<String>()
         var nextAfter: String? = null
@@ -278,6 +316,10 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
                             }
                         }
                     }
+                } catch (e: RedditError.RateLimited) {
+                    throw e
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     Log.w("RedditRepository", "autocomplete error: ${e.message}")
                 }
@@ -287,6 +329,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             val searchUrl = "https://oauth.reddit.com/subreddits/search.json?q=$encoded&limit=25&include_over_18=on" +
                 (if (after != null) "&after=$after" else "")
             val json = performRequest(searchUrl, token, timeout = 8000)
+            if (json == null) error = RedditError.NetworkError("Search failed. Check your connection.")
             val data = json?.optJSONObject("data")
             nextAfter = if (data != null && data.has("after") && !data.isNull("after")) data.optString("after").ifEmpty { null } else null
             val children = data?.optJSONArray("children")
@@ -300,10 +343,16 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             }
         } catch (e: RedditError.RateLimited) {
             Log.w("RedditRepository", "search rate limited: ${e.message}")
+            error = e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("RedditRepository", "search error: ${e.message}")
+            error = RedditError.NetworkError("Search failed. Check your connection.", e)
         }
-        emit(SearchSubredditsResult(results, nextAfter))
+        // A failure is not "no results": the caller must be able to tell them apart
+        if (results.isEmpty()) error?.let { throw it }
+        emit(SearchSubredditsResult(results, nextAfter, complete = error == null))
     }.flowOn(Dispatchers.IO)
 
     override fun searchRedditVideos(query: String, sort: String, subreddit: String?): Flow<List<RedditPost>> = flow {
@@ -311,8 +360,8 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
     }
 
     override fun searchRedditVideosPaged(query: String, sort: String, after: String?, subreddit: String?): Flow<SearchVideosResult> = flow {
-        val token = RedditOAuthHelper.getOrFetchAccessToken(context)
-        if (token == null) { emit(SearchVideosResult(emptyList(), null)); return@flow }
+        val token = requireToken()
+        var error: RedditError? = null
         val results = mutableListOf<RedditPost>()
         var currentAfter = after
         var finalAfter: String? = null
@@ -325,7 +374,11 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
                 val scope = if (cleanSub != null) "r/$cleanSub/search.json?q=$encodedQuery&restrict_sr=1" else "search.json?q=$encodedQuery"
                 val url = "https://oauth.reddit.com/$scope&type=link&sort=$sortParam$timeParam&limit=100&raw_json=1&include_over_18=on" +
                     (if (currentAfter != null) "&after=$currentAfter" else "")
-                val listing = parseListing(performRequest(url, token, timeout = 10000) ?: break) ?: break
+                val listing = performRequest(url, token, timeout = 10000)?.let { parseListing(it) }
+                if (listing == null) {
+                    error = RedditError.NetworkError("Search failed. Check your connection.")
+                    break
+                }
                 currentAfter = listing.after
                 // The last page's cursor, so a finished search reports null instead of repeating its final page
                 finalAfter = listing.after
@@ -334,9 +387,15 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             }
         } catch (e: RedditError.RateLimited) {
             Log.w("RedditRepository", "video search rate limited: ${e.message}")
+            error = e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("RedditRepository", "video search error: ${e.message}")
+            error = RedditError.NetworkError("Search failed. Check your connection.", e)
         }
+        // A failure is not "no results": the caller must be able to tell them apart
+        if (results.isEmpty()) error?.let { throw it }
         emit(SearchVideosResult(results, finalAfter))
     }.flowOn(Dispatchers.IO)
 
@@ -356,8 +415,9 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         val cleanSubs = safeSubs(subreddits)
         val perSub = cleanSubs.split("+").filter { it.isNotEmpty() }
         if (perSub.isEmpty()) { emit(FetchMoreResult(emptyList(), afterMap)); return@flow }
-        // A multi-subreddit feed first loaded as one combined listing keeps a single cursor under its full name
-        val subs = if (afterMap.containsKey(cleanSubs) && perSub.none { it != cleanSubs && afterMap.containsKey(it) }) listOf(cleanSubs) else perSub
+        // A multi-subreddit feed is one combined listing with a single cursor under its full name,
+        // unless its first load fell back to per-subreddit cursors
+        val subs = if (perSub.none { it != cleanSubs && afterMap.containsKey(it) }) listOf(cleanSubs) else perSub
 
         val pages = coroutineScope {
             subs.map { sub -> async(Dispatchers.IO) { fetchMoreFor(sub, afterMap, token, sort) } }.awaitAll()
@@ -407,8 +467,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         // A fresh load restarts every cursor of this feed, so cursors of a previous query cannot linger
         synchronized(afterMaps) { feedMap(feed).clear() }
 
-        val token = RedditOAuthHelper.getOrFetchAccessToken(context)
-            ?: throw RedditError.Unknown("Failed to authenticate with Reddit. Check your connection.")
+        val token = requireToken()
 
         // 1. Fast path: combined multi-subreddit query in a single HTTP request (~300ms)
         val combinedResult = performOAuthRequest(cleanSubs, token, sort, feed)
@@ -421,17 +480,24 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         val subs = cleanSubs.split("+").filter { it.isNotEmpty() }
         if (subs.size <= 1) return@coroutineScope combinedResult
 
+        val rateLimited = java.util.concurrent.atomic.AtomicReference<RedditError.RateLimited?>()
         val deferredLists = subs.take(6).map { sub ->
             async(Dispatchers.IO) {
-                var result = performOAuthRequest(sub, token, sort, feed)
-                if (result.isEmpty()) {
-                    val freshToken = RedditOAuthHelper.getOrFetchAccessToken(context)
-                    // Retry only with a different token: the cached one just returned nothing
-                    if (freshToken != null && freshToken != token) {
-                        result = performOAuthRequest(sub, freshToken, sort, feed)
+                try {
+                    var result = performOAuthRequest(sub, token, sort, feed)
+                    if (result.isEmpty()) {
+                        val freshToken = RedditOAuthHelper.getOrFetchAccessToken(context)
+                        // Retry only with a different token: the cached one just returned nothing
+                        if (freshToken != null && freshToken != token) {
+                            result = performOAuthRequest(sub, freshToken, sort, feed)
+                        }
                     }
+                    result
+                } catch (e: RedditError.RateLimited) {
+                    // Keep what the other subreddits returned
+                    rateLimited.set(e)
+                    emptyList()
                 }
-                result
             }
         }
         val allLists = deferredLists.awaitAll()
@@ -453,6 +519,7 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
             }
             index++
         }
+        if (mergedList.isEmpty()) rateLimited.get()?.let { throw it }
         Log.i("RedditRepository", "fetchOAuthJsonVideos returning ${mergedList.size} merged videos for $subreddits")
         mergedList
     }
@@ -655,6 +722,8 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
     private suspend fun performOAuthRequest(subreddit: String, token: String, sort: String = "hot", feed: String = "explore"): List<RedditPost> {
         val list = mutableListOf<RedditPost>()
         var after: String? = null
+        var ended = false
+        var rateLimited = false
         val (sortPath, sortExtra) = splitSort(sort)
         for (page in 0 until 5) {
             if (list.size >= 25) break
@@ -665,9 +734,11 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
                 val listing = parseListing(performRequest(urlStr, token) ?: break) ?: break
                 after = listing.after
                 list.addNew(listing.posts)
-                if (after == null) break
+                if (after == null) { ended = true; break }
             } catch (e: RedditError.RateLimited) {
                 Log.w("RedditRepository", "r/$subreddit rate limited on page $page")
+                if (list.isEmpty()) throw e
+                rateLimited = true
                 break
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -681,7 +752,14 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         if (list.isEmpty()) {
             try {
                 val publicUrl = "https://www.reddit.com/r/$subreddit/$sortPath.json?limit=50&raw_json=1&include_over_18=on$sortExtra"
-                performRawPublicRequest(publicUrl)?.let { parseListing(JSONObject(it)) }?.let { list.addNew(it.posts) }
+                performRawPublicRequest(publicUrl)?.let { parseListing(JSONObject(it)) }?.let {
+                    list.addNew(it.posts)
+                    // Stands in for the first page only when that page did not load
+                    if (after == null && !ended) {
+                        after = it.after
+                        ended = after == null
+                    }
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -690,24 +768,27 @@ class DefaultDataRepository(private val context: Context) : DataRepository {
         }
 
         // server-side video filtering for text-heavy subreddits
-        if (list.size < 8) {
+        if (list.size < 8 && !rateLimited) {
             try {
                 val searchUrl = "https://oauth.reddit.com/r/$subreddit/search.json?q=site:v.redd.it&restrict_sr=1&sort=$sortPath&limit=50&raw_json=1&include_over_18=on$sortExtra"
                 performRequest(searchUrl, token)?.let { parseListing(it) }?.let { list.addNew(it.posts) }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
+            } catch (e: RedditError.RateLimited) {
+                if (list.isEmpty()) throw e
             } catch (e: Exception) {
                 Log.w("RedditRepository", "r/$subreddit site:v.redd.it search fallback failed: ${e.message}")
             }
         }
 
-        setAfter(feed, subreddit, after)
+        // A null cursor means "end of feed": leave it unset when the page failed to load
+        if (after != null || ended) setAfter(feed, subreddit, after)
         Log.i("RedditRepository", "r/$subreddit parsed ${list.size} videos, after=$after")
         return list
     }
 
     private suspend fun performRawPublicRequest(urlStr: String, timeout: Int = 12000): String? = withContext(Dispatchers.IO) {
-        val conn = URL(urlStr).openConnection() as HttpURLConnection
+        val conn = openConnection(urlStr)
         try {
             conn.requestMethod = "GET"
             conn.setRequestProperty("User-Agent", RedditOAuthHelper.getUserAgent(context))

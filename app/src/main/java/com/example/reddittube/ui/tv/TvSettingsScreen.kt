@@ -124,7 +124,7 @@ fun TvSettingsScreen(modifier: Modifier = Modifier) {
                     ChoiceStringRow(prefs, com.lean.reddittube.data.MediaMode.PREF, com.lean.reddittube.data.MediaMode.GIFS, com.lean.reddittube.data.MediaMode.options,
                         "Media Types", "Videos, GIFs & videos, or all including still images (applies as feeds refresh)")
                     ChoiceStringRow(prefs, "pref_prefetch_depth", "Balanced (10)", listOf("Lite (5)", "Balanced (10)", "Max (20)"),
-                        "Feed Prefetch Depth", "Upcoming videos buffered in the background")
+                        "Feed Prefetch Depth", "How early the next page of posts loads as you near the end of the feed")
                     ToggleRow(prefs, "pref_unrestricted_nsfw", true, "Unrestricted Content", "Allow unrestricted media in feeds")
                 }
                 SettingsGroup.ACCOUNT -> AccountRows(prefs)

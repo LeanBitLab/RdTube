@@ -546,6 +546,7 @@ fun SearchPage(
                                         fontWeight = FontWeight.Medium,
                                         modifier = Modifier.clickable {
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            focusField()
                                             recentSearches = emptyList()
                                             sharedPreferences.edit().remove("search_history").apply()
                                         }
@@ -589,6 +590,7 @@ fun SearchPage(
                                                         .background(SearchPillBg)
                                                         .clickable {
                                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                            focusField()
                                                             removeSearchHistory(recent)
                                                         },
                                                     contentAlignment = Alignment.Center
@@ -706,10 +708,13 @@ fun SearchPage(
                                     IconButton(
                                         onClick = {
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            // A subscribed row leaves the popular list, so its focus moves on first (TV)
+                                            if (fieldFocus != null && cleanQuery.isBlank()) focusManager.moveFocus(if (sub == displaySubList.last()) FocusDirection.Up else FocusDirection.Down)
                                             onSubscribeToggle(sub.lowercase())
                                         },
                                         modifier = Modifier
                                             .size(34.dp)
+                                            .focusRing(17.dp)
                                             .clip(CircleShape)
                                             .background(if (isSubbed) Color.White else SearchPillBg)
                                     ) {
@@ -849,6 +854,7 @@ fun SearchPage(
                                                 fontWeight = FontWeight.Medium,
                                                 modifier = Modifier.clickable {
                                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    focusField()
                                                     recentSearches = emptyList()
                                                     sharedPreferences.edit().remove("search_history").apply()
                                                 }
@@ -892,6 +898,7 @@ fun SearchPage(
                                                                 .background(SearchPillBg)
                                                                 .clickable {
                                                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                                    focusField()
                                                                     removeSearchHistory(recent)
                                                                 },
                                                             contentAlignment = Alignment.Center
@@ -1063,7 +1070,8 @@ fun SearchPage(
                                                 onVideoSearchQuery("", selectedVideoFilter.sortParam, true, activeSubredditFilter)
                                             },
                                             colors = ButtonDefaults.buttonColors(containerColor = SearchButtonBg, contentColor = Color.White),
-                                            shape = RoundedCornerShape(10.dp)
+                                            shape = RoundedCornerShape(10.dp),
+                                            modifier = Modifier.focusRing(10.dp)
                                         ) {
                                             Text("Clear Search", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                         }

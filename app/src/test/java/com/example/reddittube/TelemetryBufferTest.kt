@@ -2,55 +2,48 @@ package com.lean.reddittube
 
 import com.lean.reddittube.util.AdaptiveCacheEngine
 import com.lean.reddittube.util.MediaCacheManager
+import com.lean.reddittube.util.PerfParams
+import com.lean.reddittube.util.adaptiveBuffers
+import com.lean.reddittube.util.nextStallRatio
 import org.junit.Assert.*
 import org.junit.Test
 
 class TelemetryBufferTest {
 
     @Test
-    fun testBufferInvariants_allRanges() {
-        val testMaxBuffers = listOf(0, 3000, 4000, 8000, 12000, 20000)
-        val testPlayBuffers = listOf(250, 300, 500, 900)
-        val testRebuffers = listOf(500, 800, 1500)
-
-        for (maxB in testMaxBuffers) {
-            val upper = minOf(12000, maxB)
-            val lower = minOf(4000, upper)
-            val minBufferMs = (maxB / 2).coerceIn(lower, upper)
-            val safeMax = maxOf(maxB, minBufferMs)
-
-            // Test 4: minBufferMs <= bufferMaxMs
-            assertTrue("minBufferMs $minBufferMs must be <= safeMax $safeMax", minBufferMs <= safeMax)
-
-            for (playB in testPlayBuffers) {
-                val safePlayMs = minOf(playB, minBufferMs)
-                // Test 5: playbackBufferMs <= minBufferMs
-                assertTrue("safePlayMs $safePlayMs must be <= minBufferMs $minBufferMs", safePlayMs <= minBufferMs)
-            }
-
-            for (rebB in testRebuffers) {
-                val safeRebufferMs = minOf(rebB, minBufferMs)
-                // Test 6: rebufferMs <= minBufferMs
-                assertTrue("safeRebufferMs $safeRebufferMs must be <= minBufferMs $minBufferMs", safeRebufferMs <= minBufferMs)
-            }
-        }
+    fun loadControl_acceptsAllRanges() {
+        // DefaultLoadControl throws when a playback buffer is above the minimum, or the minimum above the maximum
+        for (max in listOf(0, 3000, 4000, 8000, 12000, 20000))
+            for (play in listOf(250, 300, 1000))
+                for (rebuffer in listOf(600, 800, 2500))
+                    MediaCacheManager.getAdaptiveLoadControl(play, rebuffer, max)
     }
 
     @Test
-    fun testOomRiskClamping() {
-        val sigmoid = { x: Float -> (1.0f / (1.0f + kotlin.math.exp(-x))) }
-        val testMemPressures = listOf(0.0f, 0.5f, 0.85f, 1.0f, 1.5f)
-        val testNativePressures = listOf(0.0f, 0.5f, 0.85f, 1.0f, 2.0f)
+    fun buffers_withoutStalls_keepDefaults() {
+        val ratio = nextStallRatio(0f, watchMs = 2000, stallMs = 0)
+        assertEquals(PerfParams(300, 800, 12000), adaptiveBuffers(ratio, isLowRam = false, isThrottled = false))
+    }
 
-        for (mem in testMemPressures) {
-            for (nat in testNativePressures) {
-                val rawRisk = sigmoid(10f * (mem - 0.82f)) + 0.5f * sigmoid(10f * (nat - 0.80f))
-                val clamped = rawRisk.coerceIn(0.0f, 1.0f)
-                // Test 7: oomRisk never exceeds 1.0
-                assertTrue("clamped risk $clamped must be <= 1.0", clamped <= 1.0f)
-                assertTrue("clamped risk $clamped must be >= 0.0", clamped >= 0.0f)
-            }
-        }
+    @Test
+    fun buffers_growWithStalls_withinBounds() {
+        val some = adaptiveBuffers(nextStallRatio(0f, watchMs = 2000, stallMs = 1000), isLowRam = false, isThrottled = false)
+        assertTrue("$some", some.bufferPlayMs in 301..999 && some.bufferRebufferMs in 801..2499 && some.bufferMaxMs in 12001..19999)
+
+        var ratio = 0f
+        repeat(100) { ratio = nextStallRatio(ratio, watchMs = 2000, stallMs = 60_000) }
+        assertTrue("$ratio", ratio in 0.05f..1f)
+        assertEquals(PerfParams(1000, 2500, 20000), adaptiveBuffers(ratio, isLowRam = false, isThrottled = false))
+        assertEquals(PerfParams(1000, 2500, 12000), adaptiveBuffers(ratio, isLowRam = true, isThrottled = false))
+        assertEquals(PerfParams(250, 600, 8000), adaptiveBuffers(ratio, isLowRam = false, isThrottled = true))
+    }
+
+    @Test
+    fun stallRatio_decaysWithWatchTimeOnly() {
+        assertEquals(0.5f, nextStallRatio(0.5f, watchMs = 0, stallMs = 1000), 0f)
+        assertEquals(0.5f / Math.E.toFloat(), nextStallRatio(0.5f, watchMs = 60_000, stallMs = 0), 0.001f)
+        val after = nextStallRatio(0.5f, watchMs = 1_200_000, stallMs = 0)
+        assertEquals(PerfParams(), adaptiveBuffers(after, isLowRam = false, isThrottled = false))
     }
 
     @Test
