@@ -227,7 +227,7 @@ fun LibraryPage(
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
-                                                text = "Tap to open feed",
+                                                text = if (isTvMode(LocalContext.current)) "Press OK to open feed" else "Tap to open feed",
                                                 color = TextMuted,
                                                 fontSize = 11.sp
                                             )

@@ -28,9 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import com.lean.reddittube.ui.tv.isTvMode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,10 +36,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+internal val VIDEO_QUALITIES = listOf("Auto", "1080p", "720p", "480p", "360p", "240p")
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -54,20 +52,14 @@ fun QualityBottomSheet(
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val context = LocalContext.current
     var selectedSpeed by remember { mutableStateOf(currentSpeed) }
-    val isTv = remember { isTvMode(context) }
-    val qualities = listOf("Auto", "1080p", "720p", "480p", "360p", "240p")
-    val selectedFocus = remember { FocusRequester() }
-    // On a TV the remote starts on the current choice, not on the touch-only drag handle
-    if (isTv) LaunchedEffect(Unit) { if (currentQuality in qualities) selectedFocus.requestFocus() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = Color.Black,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        dragHandle = if (isTv) null else ({
+        dragHandle = {
             Box(
                 modifier = Modifier
                     .padding(vertical = 12.dp)
@@ -75,7 +67,7 @@ fun QualityBottomSheet(
                     .clip(CircleShape)
                     .background(Color.White.copy(alpha = 0.25f))
             )
-        })
+        }
     ) {
         Column(
             modifier = Modifier
@@ -91,11 +83,10 @@ fun QualityBottomSheet(
             )
             Spacer(modifier = Modifier.height(10.dp))
 
-            qualities.forEach { qual ->
+            VIDEO_QUALITIES.forEach { qual ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (currentQuality == qual) Modifier.focusRequester(selectedFocus) else Modifier)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
                             onQualitySelected(qual)

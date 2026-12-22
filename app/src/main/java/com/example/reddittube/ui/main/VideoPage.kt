@@ -1,5 +1,4 @@
 package com.lean.reddittube.ui.main
-import com.lean.reddittube.theme.*
 
 import android.Manifest
 import androidx.activity.compose.BackHandler
@@ -114,6 +113,8 @@ import com.lean.reddittube.utils.DownloadHelper
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.ui.focus.onFocusChanged
+import com.lean.reddittube.theme.*
 
 // Single video page with ExoPlayer, edge gestures, metadata, quick actions, player slider
 @Composable
@@ -491,7 +492,10 @@ fun VideoPage(
 
     val canvasFocus = remember { FocusRequester() }
     var showTvPanel by remember { mutableStateOf(false) }
-    val okKey = remember { com.lean.reddittube.ui.tv.OkKeyTracker() }
+    var pickingQuality by remember { mutableStateOf(false) }
+    var openedQuality by remember { mutableStateOf(false) }
+    val playFocus = remember { FocusRequester() }
+    val tvPaused = !playRequested || exoPlayer.playbackState == Player.STATE_ENDED
     val togglePlayPause: () -> Unit = {
         val ended = exoPlayer.playbackState == Player.STATE_ENDED
         if (exoPlayer.playWhenReady && !ended) exoPlayer.pause() else {
@@ -501,19 +505,56 @@ fun VideoPage(
         showOverlay = true
         resetOverlayTimer(4000L)
     }
-    var canvasHadFocus by remember(post.id) { mutableStateOf(false) }
-    // The overlay is the control panel: while it shows, the D-pad moves between its buttons;
-    // when it is hidden the keys drive playback. Back hides the panel before it leaves the player.
+    // Back hides the overlay before it leaves the player
     BackHandler(enabled = isTv && isActive && showOverlay && !showTvPanel) { showOverlay = false }
-    // Focus the canvas when the page opens (nothing has focus yet) and again when the panel hides
+    // Paused with the overlay up, the play button has the focus (Left of it: the controls panel).
+    // Otherwise the video does.
     val inputMode = LocalInputModeManager.current
-    LaunchedEffect(isActive, showOverlay, showTvPanel) {
-        if (isTv && isActive && !showTvPanel && (!showOverlay || !canvasHadFocus)) {
+    LaunchedEffect(isActive, showOverlay, showTvPanel, tvPaused) {
+        if (isTv && isActive && !showTvPanel) {
             inputMode.requestInputMode(InputMode.Keyboard)
-            canvasFocus.requestFocus()
-            canvasHadFocus = true
+            if (tvPaused && showOverlay) {
+                withFrameNanos { } // the button may only just have appeared
+                playFocus.requestFocus()
+            } else canvasFocus.requestFocus()
         }
     }
+
+    val onPlayerKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = key@{ event ->
+            val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
+            // TV acts on key up: pausing moves the focus to the play button, which must not get the same press
+            if (isTv && isOk) {
+                if (event.type == KeyEventType.KeyUp) togglePlayPause()
+                return@key true
+            }
+            if (event.type != KeyEventType.KeyDown) return@key false
+            // Play/pause keys work with the overlay up or down (it stays up while paused)
+            when (event.key) {
+                Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
+                    val ended = exoPlayer.playbackState == Player.STATE_ENDED
+                    val pause = when (event.key) {
+                        Key.MediaPlay -> false
+                        Key.MediaPause -> true
+                        else -> exoPlayer.playWhenReady && !ended
+                    }
+                    if (pause) exoPlayer.pause() else {
+                        if (ended) exoPlayer.seekTo(0)
+                        exoPlayer.play()
+                    }
+                    showOverlay = true
+                    resetOverlayTimer(4000L)
+                    return@key true
+                }
+            }
+            // Same keys with the overlay up or down: Left/Right seek, Up/Down change video
+            when (event.key) {
+                Key.DirectionLeft, Key.MediaRewind -> { seekBy(-10000L); true }
+                Key.DirectionRight, Key.MediaFastForward -> { seekBy(10000L); true }
+                Key.DirectionUp, Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
+                Key.DirectionDown, Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
+                else -> false
+            }
+        }
 
 Box(
         modifier = Modifier
@@ -530,46 +571,7 @@ Box(
                 .fillMaxSize()
                 .focusRequester(canvasFocus)
                 .focusable()
-                .onKeyEvent { event ->
-                    val isOk = event.key == Key.DirectionCenter || event.key == Key.Enter || event.key == Key.NumPadEnter
-                    // A long press on OK opens the controls panel; a short press (handled on key up) plays or pauses
-                    if (isTv && isOk) {
-                        val n = event.nativeKeyEvent
-                        when (okKey.onKey(event.type == KeyEventType.KeyDown, n.repeatCount, n.isLongPress)) {
-                            com.lean.reddittube.ui.tv.OkAction.OpenPanel -> showTvPanel = true
-                            com.lean.reddittube.ui.tv.OkAction.Tap -> togglePlayPause()
-                            com.lean.reddittube.ui.tv.OkAction.None -> {}
-                        }
-                        return@onKeyEvent true
-                    }
-                    if (event.type != KeyEventType.KeyDown) return@onKeyEvent false
-                    // Play/pause keys work with the overlay up or down (it stays up while paused)
-                    when (event.key) {
-                        Key.DirectionCenter, Key.Enter, Key.NumPadEnter, Key.MediaPlayPause, Key.MediaPlay, Key.MediaPause -> {
-                            val ended = exoPlayer.playbackState == Player.STATE_ENDED
-                            val pause = when (event.key) {
-                                Key.MediaPlay -> false
-                                Key.MediaPause -> true
-                                else -> exoPlayer.playWhenReady && !ended
-                            }
-                            if (pause) exoPlayer.pause() else {
-                                if (ended) exoPlayer.seekTo(0)
-                                exoPlayer.play()
-                            }
-                            showOverlay = true
-                            resetOverlayTimer(4000L)
-                            return@onKeyEvent true
-                        }
-                    }
-                    // Same keys with the overlay up or down: Left/Right seek, Up/Down change video
-                    when (event.key) {
-                        Key.DirectionLeft, Key.MediaRewind -> { seekBy(-10000L); true }
-                        Key.DirectionRight, Key.MediaFastForward -> { seekBy(10000L); true }
-                        Key.DirectionUp, Key.PageUp, Key.ChannelUp, Key.MediaPrevious -> { onPreviousVideo(); true }
-                        Key.DirectionDown, Key.PageDown, Key.ChannelDown, Key.MediaNext -> { onNextVideo(); true }
-                        else -> false
-                    }
-                }
+                .onKeyEvent(onPlayerKey)
                 .pointerInput(Unit) {
                     detectTapGestures(
                         onDoubleTap = { offset ->
@@ -606,6 +608,8 @@ Box(
                 .pointerInput(Unit) {
                     // swipe left -> history (mark watched), swipe right -> like. Horizontal only,
                     // so it never conflicts with vertical pager nav or edge volume/brightness.
+                    // Not on TV: an air mouse drifting during a click must not like or remove a video.
+                    if (isTv) return@pointerInput
                     var totalX = 0f
                     detectHorizontalDragGestures(
                         onDragStart = { totalX = 0f },
@@ -906,7 +910,10 @@ Box(
                     .size(72.dp)
                     .clip(CircleShape)
                     .background(Color.Black.copy(alpha = 0.70f))
-                    .clickable {
+                    .focusRequester(playFocus)
+                    // Left goes to the controls button; the other keys drive playback as on the video
+                    .onKeyEvent { it.key != Key.DirectionLeft && onPlayerKey(it) }
+                    .clickable(interactionSource = null, indication = com.lean.reddittube.theme.CircleRippleWithFocusRing) {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                         if (exoPlayer.playbackState == Player.STATE_ENDED) {
                             exoPlayer.seekTo(0)
@@ -937,6 +944,23 @@ Box(
             }
         }
 
+        if (isTv && isActive && tvPaused && showOverlay && !showTvPanel) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .absoluteOffset(x = (-96).dp) // Left in right-to-left too, matching the Left key
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.70f))
+                    // Focusing the button is enough to open the panel
+                    .onFocusChanged { if (it.isFocused) showTvPanel = true }
+                    .clickable(interactionSource = null, indication = com.lean.reddittube.theme.CircleRippleWithFocusRing) { showTvPanel = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.Tune, contentDescription = "Video options", tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+        }
+
         // Transient seek feedback visual ("« 10s" / "10s »")
         AnimatedVisibility(
             visible = seekFeedback != null,
@@ -960,7 +984,7 @@ Box(
 
         // Top back button overlay (auto-hides with controls overlay)
         AnimatedVisibility(
-            visible = showOverlay && onBack != null,
+            visible = !isTv && showOverlay && onBack != null, // the remote has its own Back
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .statusBarsPadding()
@@ -981,20 +1005,29 @@ Box(
             }
         }
 
-        // TV controls: opened by a long press on OK, slides over the left edge like the home rail
+        // TV controls: opened from the button left of play while paused, slides over the left edge like the home rail
         if (isTv && isActive && showTvPanel) {
             val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 2.0f)
             val subbed = subscribedSet.contains(post.subreddit.lowercase())
+            val qualities = com.lean.reddittube.ui.main.components.VIDEO_QUALITIES
             fun onOff(b: Boolean) = if (b) "On" else "Off"
-            com.lean.reddittube.ui.tv.TvPlayerPanel(
-                items = listOf(
+            // A new panel for each list, so the focus starts on the right row
+            key(pickingQuality) { com.lean.reddittube.ui.tv.TvPlayerPanel(
+                items = if (pickingQuality) qualities.map { qual ->
+                    com.lean.reddittube.ui.tv.TvPanelItem(if (qual == currentQuality) Icons.Default.Check else Icons.Default.Settings, qual) {
+                        currentQuality = qual
+                        sharedPreferences.edit().putString("saved_quality", qual).apply()
+                        pickingQuality = false
+                    }
+                } else listOf(
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Speed, "Speed", "${currentSpeed}x") {
                         currentSpeed = speeds[(speeds.indexOfFirst { it >= currentSpeed - 0.01f }.coerceAtLeast(0) + 1) % speeds.size]
                     },
-                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Settings, "Quality", currentQuality, closeAfter = true) { showQualitySheet = true },
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Settings, "Quality", currentQuality) { pickingQuality = true; openedQuality = true },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.ChatBubbleOutline, "Comments", if (post.numComments > 0) com.lean.reddittube.utils.formatScore(post.numComments) else null, closeAfter = true) { onCommentClick(post) },
                     com.lean.reddittube.ui.tv.TvPanelItem(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, "Like", onOff(isLiked)) { onLike(post) },
                     com.lean.reddittube.ui.tv.TvPanelItem(if (subbed) Icons.Default.Check else Icons.Default.Add, "Subscribe", onOff(subbed)) { onSubscribeToggle(post.subreddit.lowercase()) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Subscriptions, "Open r/${post.subreddit}", closeAfter = true) { onSubredditClick(post.subreddit) },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide video", closeAfter = true) { onRemoveVideo(post); onSwipeAdvance() },
                     com.lean.reddittube.ui.tv.TvPanelItem(if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, "Mute", onOff(isMuted)) { onMuteChange(!isMuted) },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Repeat, "Loop", onOff(isLoopEnabled)) {
@@ -1006,9 +1039,15 @@ Box(
                         sharedPreferences.edit().putBoolean("auto_next", autoNextEnabled).apply()
                     }
                 ),
-                onClose = { showTvPanel = false },
+                // Back and Right leave the quality list first
+                onClose = { if (pickingQuality) pickingQuality = false else { showTvPanel = false; openedQuality = false } },
+                initialRow = when {
+                    pickingQuality -> qualities.indexOf(currentQuality).coerceAtLeast(0)
+                    openedQuality -> 1 // back on the Quality row
+                    else -> 0
+                },
                 modifier = Modifier.align(Alignment.CenterStart).zIndex(10f) // above the bottom controls drawn later
-            )
+            ) }
         }
 
         // First-run gesture onboarding overlay
@@ -1183,7 +1222,7 @@ Box(
 
                 // Horizontal row of quick action buttons: scrolls when the 8 buttons
                 // are wider than the screen (narrow phones, large font or display size)
-                // A TV has no touch: its controls live in the long-press OK panel instead
+                // A TV has no touch: its controls live in the panel opened from the paused overlay
                 if (!isTv) Row(
                     modifier = Modifier
                         .fillMaxWidth()

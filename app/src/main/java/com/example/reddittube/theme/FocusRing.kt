@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 
 // White ring around the focused element, so a D-pad user always sees where the focus is
-private class FocusRingNode(private val interactionSource: InteractionSource) : Modifier.Node(), DrawModifierNode {
+private class FocusRingNode(private val interactionSource: InteractionSource, private val circle: Boolean = false) : Modifier.Node(), DrawModifierNode {
     private var focused = false
 
     override fun onAttach() {
@@ -56,7 +56,7 @@ private class FocusRingNode(private val interactionSource: InteractionSource) : 
                 color = Color.White,
                 topLeft = Offset(stroke / 2, stroke / 2),
                 size = Size(size.width - stroke, size.height - stroke),
-                cornerRadius = CornerRadius(12.dp.toPx()),
+                cornerRadius = CornerRadius(if (circle) (size.minDimension - stroke) / 2 else 12.dp.toPx()),
                 style = Stroke(stroke)
             )
         }
@@ -79,6 +79,18 @@ object RippleWithFocusRing : IndicationNodeFactory {
         }
     }
     override fun hashCode(): Int = -3
+    override fun equals(other: Any?) = other === this
+}
+
+/** [RippleWithFocusRing] for round buttons, whose circle clip would cut the corners off the square ring. */
+object CircleRippleWithFocusRing : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = object : DelegatingNode() {
+        init {
+            delegate(ripple().create(interactionSource))
+            delegate(FocusRingNode(interactionSource, circle = true))
+        }
+    }
+    override fun hashCode(): Int = -4
     override fun equals(other: Any?) = other === this
 }
 
