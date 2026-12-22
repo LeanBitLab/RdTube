@@ -1,0 +1,8 @@
+Added: Open a video's subreddit from the TV player options
+Changed: Pause a TV video and press Left for the player options
+Changed: Quality, sort and comments open as TV side panels
+Changed: Smoother TV side menu, and tabs keep your place
+Changed: TV Library and Search use the same video grid as home
+Fixed: The TV remote keeps a selection after search, Back and the player
+Fixed: Search tabs, comments, Sort and Refresh can be reached with the remote
+Fixed: The TV options panel no longer changes or scrolls the video
