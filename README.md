@@ -31,10 +31,10 @@ Built with Media3 ExoPlayer and Jetpack Compose. OLED pitch black, feed prefetch
 </p>
 
 <p align="center">
-  <img src="docs/images/TV1.png" width="45%" alt="Android TV video grid"/>
-  <img src="docs/images/TV2.png" width="45%" alt="Android TV paused player"/>
-  <img src="docs/images/TV3.png" width="45%" alt="Android TV player options"/>
-  <img src="docs/images/TV4.png" width="45%" alt="Android TV subreddit search"/>
+  <img src="docs/images/TV1.png" width="24%" alt="Android TV video grid"/>
+  <img src="docs/images/TV2.png" width="24%" alt="Android TV paused player"/>
+  <img src="docs/images/TV3.png" width="24%" alt="Android TV player options"/>
+  <img src="docs/images/TV4.png" width="24%" alt="Android TV subreddit search"/>
 </p>
 
 ## Why RdTube
