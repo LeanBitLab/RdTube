@@ -1,5 +1,8 @@
 package com.lean.reddittube.ui.main
 
+import com.lean.reddittube.ui.tv.tvOpenSubreddit
+import com.lean.reddittube.ui.tv.isTvMode
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -36,6 +39,7 @@ fun PlayerScreen(
     val subscribedSubreddits by viewModel.subscribedSubreddits.collectAsStateWithLifecycle()
     val feed = viewModel.playerFeed
 
+    val tv = isTvMode(LocalContext.current)
     var activeCommentPost by remember { mutableStateOf<RedditPost?>(null) }
 
     // pager must follow the live feed (explore/subscribed) so load-more actually grows it;
@@ -63,7 +67,8 @@ fun PlayerScreen(
                 onRemoveVideo = { viewModel.markAsWatched(it) },
                 onLike = viewModel::toggleLike,
                 likedIds = likedIds,
-                onSubredditClick = { sub -> viewModel.refreshExplore(sub); onBack() },
+                // The TV home opens the feed itself, so it can switch to Explore and focus it
+                onSubredditClick = { sub -> if (tv) tvOpenSubreddit = sub else viewModel.refreshExplore(sub); onBack() },
                 onCommentClick = { activeCommentPost = it },
                 onLoadMore = { if (feed != "other") viewModel.loadMore(feed != "subscribed") },
                 onRefresh = { viewModel.refreshExplore() },

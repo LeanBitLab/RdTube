@@ -1,5 +1,7 @@
 package com.lean.reddittube.ui.tv
 
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -48,12 +50,18 @@ class TvPanelItem(
 )
 
 /**
- * The TV player's controls: a column on the left like the home rail, opened by a long press on OK.
- * It opens with no row focused, so the key still held from the long press cannot pick anything. Down focuses
+ * The TV player's controls: a column on the left like the home rail. On a video it opens with a row focused;
+ * on an image (long press on OK) no row is focused, so the key still held cannot pick anything. Down focuses
  * the first row and Up the last one, then Up and Down move between rows and OK picks. Right or Back closes it.
  */
 @Composable
-fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun TvPlayerPanel(
+    items: List<TvPanelItem>,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Row that starts focused; null after a long press, whose held OK must not pick one. */
+    initialRow: Int? = null
+) {
     val holder = remember { FocusRequester() }
     val rows = remember(items.size) { List(items.size) { FocusRequester() } }
     var rowFocused by remember { mutableStateOf(false) } // a row has focus: it handles Up, Down and OK itself
@@ -62,7 +70,7 @@ fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, modifier: Modif
     LaunchedEffect(Unit) {
         inputMode.requestInputMode(InputMode.Keyboard)
         withFrameNanos { } // focus targets are not in the focus tree until the panel has laid out
-        holder.requestFocus()
+        if (initialRow != null) rows.getOrNull(initialRow)?.requestFocus() else holder.requestFocus()
     }
     BackHandler(onBack = onClose)
     Column(
@@ -124,5 +132,13 @@ fun TvPlayerPanel(items: List<TvPanelItem>, onClose: () -> Unit, modifier: Modif
                 if (item.value != null) Text(item.value, color = TextSecondary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
+    }
+}
+
+/** A full-screen window that holds a side column, so covered content cannot take the focus. Back closes it. */
+@Composable
+fun TvSideDialog(onClose: () -> Unit, content: @Composable () -> Unit) {
+    Dialog(onDismissRequest = onClose, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize(), Alignment.CenterStart) { content() }
     }
 }

@@ -1,5 +1,17 @@
 package com.lean.reddittube.ui.main.components
 
+import com.lean.reddittube.ui.tv.isTvMode
+import com.lean.reddittube.ui.tv.TvSideDialog
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
@@ -49,22 +61,10 @@ fun CommentsBottomSheet(
         }
     }
 
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color.Black,
-        scrimColor = Scrim,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
-        dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0x66FFFFFF)) }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .fillMaxHeight(0.82f)
-                .padding(bottom = 16.dp)
-        ) {
+    val tv = isTvMode(LocalContext.current)
+    val closeFocus = remember { FocusRequester() }
+    val content: @Composable (Modifier) -> Unit = { columnModifier ->
+        Column(modifier = columnModifier.padding(bottom = 16.dp)) {
             // Header
             Row(
                 modifier = Modifier
@@ -110,6 +110,8 @@ fun CommentsBottomSheet(
                 IconButton(
                     onClick = onDismiss,
                     modifier = Modifier
+                        .focusRequester(closeFocus)
+                        .focusRing(18.dp)
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(SurfaceRaised)
@@ -161,6 +163,35 @@ fun CommentsBottomSheet(
                 }
             }
         }
+    }
+
+    if (tv) {
+        // A side column like the player panel; the sheet is for touch
+        TvSideDialog(onDismiss) {
+            val inputMode = LocalInputModeManager.current
+            LaunchedEffect(Unit) {
+                inputMode.requestInputMode(InputMode.Keyboard)
+                withFrameNanos { } // not in the focus tree until laid out
+                closeFocus.requestFocus()
+            }
+            content(
+                Modifier.width(480.dp).fillMaxHeight().background(Color.Black).padding(top = 16.dp)
+                    .onPreviewKeyEvent { e ->
+                        val right = e.type == KeyEventType.KeyDown && e.key == Key.DirectionRight
+                        if (right) onDismiss()
+                        right
+                    }
+            )
+        }
+    } else ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Color.Black,
+        scrimColor = Scrim,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Color(0x66FFFFFF)) }
+    ) {
+        content(Modifier.fillMaxWidth().fillMaxHeight(0.82f))
     }
 }
 

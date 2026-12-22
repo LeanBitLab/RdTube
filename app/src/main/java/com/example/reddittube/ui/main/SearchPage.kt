@@ -152,7 +152,19 @@ fun SearchPage(
         )
     }
 
+    // TV (fieldFocus set): the search box takes the focus whenever the focused item is about to disappear,
+    // otherwise the remote is left with nothing selected
+    val focusField: () -> Unit = {
+        fieldFocus?.requestFocus()
+        if (fieldFocus != null) keyboardController?.hide()
+    }
+
+    // Focus search skips the tab row from the box above it, so the box sends the focus there itself
+    val tabFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+
     BackHandler(enabled = backEnabled && searchQuery.isNotBlank()) {
+        focusField()
+        focusField()
         searchQuery = ""
         if (selectedTab == SearchTab.SUBREDDITS) {
             onSearchQuery("", true)
@@ -191,7 +203,7 @@ fun SearchPage(
         val clean = sub.trim().lowercase().removePrefix("r/")
         saveSearchHistory(clean)
         keyboardController?.hide()
-        focusManager.clearFocus()
+        if (fieldFocus == null) focusManager.clearFocus()
         onSubredditSelect(clean)
     }
 
@@ -312,6 +324,7 @@ fun SearchPage(
                                 .clip(CircleShape)
                                 .background(SearchPillBg)
                                 .clickable {
+                                    focusField()
                                     searchQuery = ""
                                     if (selectedTab == SearchTab.SUBREDDITS) {
                                         onSearchQuery("", true)
@@ -337,7 +350,7 @@ fun SearchPage(
                 keyboardActions = KeyboardActions(
                     onSearch = {
                         keyboardController?.hide()
-                        focusManager.clearFocus()
+                        if (fieldFocus == null) focusManager.clearFocus()
                         if (cleanQuery.isNotBlank()) {
                             saveSearchHistory(cleanQuery)
                             if (selectedTab == SearchTab.SUBREDDITS) {
@@ -360,9 +373,16 @@ fun SearchPage(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().then(if (fieldFocus != null) Modifier.focusRequester(fieldFocus) else Modifier).onPreviewKeyEvent { e ->
                     // After the keyboard is dismissed with Back the field keeps focus and swallows Down, trapping a remote
-                    val down = e.type == KeyEventType.KeyDown && e.key == Key.DirectionDown
-                    if (down) focusManager.moveFocus(FocusDirection.Down)
-                    down
+                    // Left in an empty box leaves it for the TV rail
+                    val direction = when {
+                        e.type != KeyEventType.KeyDown -> null
+                        e.key == Key.DirectionDown -> FocusDirection.Down
+                        e.key == Key.DirectionLeft && fieldFocus != null && searchQuery.isEmpty() -> FocusDirection.Left
+                        else -> null
+                    }
+                    if (direction == FocusDirection.Down && fieldFocus != null) tabFocus.requestFocus()
+                    else if (direction != null) focusManager.moveFocus(direction)
+                    direction != null
                 }
             )
         }
@@ -453,7 +473,9 @@ fun SearchPage(
                         onClick = { selectedTab = tab },
                         shape = RoundedCornerShape(11.dp),
                         color = if (isSelected) Color.White else Color.Transparent,
-                        modifier = Modifier.weight(1f).focusRing(11.dp).darkRingWhenFocused(isSelected, 11.dp)
+                        modifier = Modifier.weight(1f)
+                            .then(if (isSelected) Modifier.focusRequester(tabFocus) else Modifier)
+                            .focusRing(11.dp).darkRingWhenFocused(isSelected, 11.dp)
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 7.dp),
@@ -548,6 +570,7 @@ fun SearchPage(
                                             ) {
                                                 Row(
                                                     modifier = Modifier.clickable {
+                                                        focusField()
                                                         searchQuery = recent
                                                         onSearchQuery(recent, true)
                                                         saveSearchHistory(recent)
@@ -672,7 +695,8 @@ fun SearchPage(
                                             }
                                             Spacer(Modifier.height(2.dp))
                                             Text(
-                                                text = if (isSubbed) "Subscribed • Tap to open feed" else if (isExactTyped) "Exact match • Tap to open feed" else "Tap to open feed",
+                                                text = (if (isSubbed) "Subscribed • " else if (isExactTyped) "Exact match • " else "") +
+                                                    if (fieldFocus != null) "Press OK to open feed" else "Tap to open feed",
                                                 color = TextMuted,
                                                 fontSize = 11.sp
                                             )
@@ -710,7 +734,7 @@ fun SearchPage(
                                         .padding(vertical = 4.dp)
                                 ) {
                                     Text(
-                                        text = "No other communities found for \"$cleanQuery\". You can still tap r/$cleanQuery above to browse it directly.",
+                                        text = "No other communities found for \"$cleanQuery\". You can still ${if (fieldFocus != null) "select" else "tap"} r/$cleanQuery above to browse it directly.",
                                         color = TextMuted,
                                         fontSize = 12.sp,
                                         modifier = Modifier.padding(14.dp)
@@ -849,6 +873,7 @@ fun SearchPage(
                                                     ) {
                                                         Row(
                                                             modifier = Modifier.clickable {
+                                                                focusField()
                                                                 searchQuery = recent
                                                                 onVideoSearchQuery(recent, selectedVideoFilter.sortParam, true, activeSubredditFilter)
                                                                 saveSearchHistory(recent)
@@ -901,6 +926,7 @@ fun SearchPage(
                                                     Surface(
                                                         onClick = {
                                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                            focusField()
                                                             searchQuery = tag
                                                             onVideoSearchQuery(tag, selectedVideoFilter.sortParam, true, activeSubredditFilter)
                                                             saveSearchHistory(tag)
@@ -1032,6 +1058,7 @@ fun SearchPage(
                                         Spacer(Modifier.height(16.dp))
                                         Button(
                                             onClick = {
+                                                focusField()
                                                 searchQuery = ""
                                                 onVideoSearchQuery("", selectedVideoFilter.sortParam, true, activeSubredditFilter)
                                             },

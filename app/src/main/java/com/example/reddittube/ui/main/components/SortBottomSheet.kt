@@ -1,5 +1,10 @@
 package com.lean.reddittube.ui.main.components
 
+import com.lean.reddittube.ui.tv.isTvMode
+import com.lean.reddittube.ui.tv.TvSideDialog
+import com.lean.reddittube.ui.tv.TvPlayerPanel
+import com.lean.reddittube.ui.tv.TvPanelItem
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -40,6 +45,18 @@ fun SortBottomSheet(
     onSortSelected: (SortOption) -> Unit,
     onDismiss: () -> Unit
 ) {
+    if (isTvMode(LocalContext.current)) {
+        TvSideDialog(onDismiss) {
+            TvPlayerPanel(
+                items = SortOption.entries.map { option ->
+                    TvPanelItem(if (option == currentSort) Icons.Default.Check else getSortIcon(option), option.label, closeAfter = true) { onSortSelected(option) }
+                },
+                onClose = onDismiss,
+                initialRow = currentSort.ordinal
+            )
+        }
+        return
+    }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     ModalBottomSheet(
