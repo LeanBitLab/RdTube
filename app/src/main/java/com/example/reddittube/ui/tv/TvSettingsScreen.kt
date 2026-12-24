@@ -255,24 +255,27 @@ private fun AccountRows(prefs: android.content.SharedPreferences) {
         if (loggedIn) "u/${username ?: "User"}" else "Not connected"
     ) {}
     var pairing by remember { mutableStateOf(false) }
-    SettingRow("Pair with Phone", "Send the login from RdTube on your phone, no typing needed", null) { pairing = true }
+    var loginRowPressed by remember { mutableStateOf(false) }
+    SettingRow("Pair with Phone", "Send the login from RdTube on your phone, no typing needed", null) { loginRowPressed = false; pairing = true }
     if (pairing) PairingDialog(onDone = { pairing = false })
-    // The row that was pressed is gone after a login or logout: give the focus to the one in its place
+    // The row that was pressed is gone after a login or logout: give the focus to the one in its place.
+    // Not after pairing: "Pair with Phone" is still there, and the focus must not land on "Log Out".
     val loginRow = remember { FocusRequester() }
-    var shownLogin by remember { mutableStateOf(loggedIn) }
     LaunchedEffect(loggedIn) {
-        if (loggedIn == shownLogin) return@LaunchedEffect
-        shownLogin = loggedIn
+        if (!loginRowPressed) return@LaunchedEffect
+        loginRowPressed = false
         withFrameNanos {}
         loginRow.requestFocus()
     }
     if (loggedIn) {
         SettingRow("Log Out", "Remove this Reddit account from the app", null, modifier = Modifier.focusRequester(loginRow)) {
+            loginRowPressed = true
             RedditOAuthHelper.logout(context)
             Toast.makeText(context, "Logged out from Reddit", Toast.LENGTH_SHORT).show()
         }
     } else {
         SettingRow("Log In", "Opens the browser to sign in to Reddit", null, modifier = Modifier.focusRequester(loginRow)) {
+            loginRowPressed = true
             try {
                 RedditOAuthHelper.launchLogin(context)
             } catch (e: android.content.ActivityNotFoundException) {
