@@ -641,18 +641,22 @@ Box(
                     // Not on TV: an air mouse drifting during a click must not like or remove a video.
                     if (isTv) return@pointerInput
                     var totalX = 0f
+                    var totalY = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = { totalX = 0f },
+                        onDragStart = { totalX = 0f; totalY = 0f },
                         onDragCancel = { totalX = 0f; swipeProgress = 0f },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             totalX += dragAmount
+                            totalY += change.position.y - change.previousPosition.y
                             val threshold = size.width * 0.25f
                             swipeProgress = (totalX / threshold).coerceIn(-1f, 1f)
                         },
                         onDragEnd = {
                             val threshold = size.width * 0.25f
                             val isHaptic = sharedPreferences.getBoolean("pref_haptic_feedback", true)
+                            // A volume or brightness drag that starts sideways is not a swipe
+                            if (kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) totalX = 0f
                             if (totalX <= -threshold) {
                                 if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                 currentOnRemoveVideo(currentPost)

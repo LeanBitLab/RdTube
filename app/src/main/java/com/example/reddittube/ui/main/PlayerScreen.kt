@@ -22,9 +22,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.lean.reddittube.data.RedditPost
 import com.lean.reddittube.ui.main.components.CommentsBottomSheet
+import kotlinx.coroutines.launch
 
 // full-screen player launched from the browse grid — plays the chosen video on the existing player
 @Composable
@@ -53,17 +55,8 @@ fun PlayerScreen(
         else -> list
     }
     var posts by remember(list) { mutableStateOf((list + liveData).distinctBy { it.id }) }
-    // Pull-to-refresh is the one time the new feed replaces the opened list. It first shows the cached list again,
-    // so wait for a load with a newer id than the one on screen.
-    var refreshedFrom by remember(list) { mutableStateOf<Long?>(null) }
-    val liveState = if (feed == "subscribed") subscribedState else exploreState
-    LaunchedEffect(list, liveState) {
-        val loadedBefore = refreshedFrom
-        if (loadedBefore != null && liveState is MainScreenUiState.Success && liveState.loadId > loadedBefore) {
-            refreshedFrom = null
-            posts = liveData
-        } else posts = (posts + liveData).distinctBy { it.id }
-    }
+    LaunchedEffect(list, liveData) { posts = (posts + liveData).distinctBy { it.id } }
+    val scope = rememberCoroutineScope()
     val liveLoadingMore = when (feed) {
         "explore" -> (exploreState as? MainScreenUiState.Success)?.isLoadingMore ?: false
         "subscribed" -> (subscribedState as? MainScreenUiState.Success)?.isLoadingMore ?: false
@@ -87,9 +80,16 @@ fun PlayerScreen(
                 onCommentClick = { activeCommentPost = it },
                 onLoadMore = { if (feed != "other") viewModel.loadMore(feed != "subscribed") },
                 onRefresh = {
-                    if (feed != "other") refreshedFrom = viewModel.lastLoadId
-                    if (feed == "subscribed") viewModel.refreshSubscribed(viewModel.subscribedQuery, forceRefresh = true)
-                    else viewModel.refreshExplore(forceRefresh = true)
+                    val loadedBefore = viewModel.lastLoadId
+                    val load = if (feed == "subscribed") viewModel.refreshSubscribed(viewModel.subscribedQuery, forceRefresh = true)
+                        else viewModel.refreshExplore(forceRefresh = true)
+                    // The one time the new feed replaces the opened list. The cached list is shown first and stays
+                    // if the load fails, so only a newer load id counts.
+                    if (feed != "other") scope.launch {
+                        load.join()
+                        val fresh = (if (feed == "subscribed") viewModel.subscribedState else viewModel.exploreState).value
+                        if (fresh is MainScreenUiState.Success && fresh.loadId > loadedBefore) posts = fresh.data
+                    }
                 },
                 isRefreshing = (if (feed == "subscribed") subscribedState else exploreState) is MainScreenUiState.Loading,
                 onBack = onBack

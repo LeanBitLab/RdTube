@@ -156,6 +156,16 @@ object RedditOAuthHelper {
         return prefs.getString(KEY_USERNAME, null)
     }
 
+    /** Drops only the user's tokens: a login that is under way keeps its OAuth state. */
+    private fun endSession(prefs: android.content.SharedPreferences) {
+        prefs.edit()
+            .remove(KEY_USER_ACCESS_TOKEN)
+            .remove(KEY_USER_REFRESH_TOKEN)
+            .remove(KEY_USER_TOKEN_EXPIRES_AT)
+            .remove(KEY_USERNAME)
+            .apply()
+    }
+
     fun logout(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
@@ -320,7 +330,7 @@ object RedditOAuthHelper {
     private fun refreshUserToken(context: Context, prefs: android.content.SharedPreferences, refreshToken: String): String? {
         val json = requestToken(context, "grant_type=refresh_token&refresh_token=${Uri.encode(refreshToken)}", onRefused = {
             // Access was revoked: end the session, unless a new login replaced it meanwhile
-            if (prefs.getString(KEY_USER_REFRESH_TOKEN, "") == refreshToken) logout(context)
+            if (prefs.getString(KEY_USER_REFRESH_TOKEN, "") == refreshToken) endSession(prefs)
         }) ?: return null
         val token = json.optString("access_token")
         if (token.isEmpty()) return null

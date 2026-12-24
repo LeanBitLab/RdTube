@@ -571,6 +571,17 @@ class MainScreenViewModelTest {
     }
 
     @Test
+    fun `a failed next page is not reported as everything watched`() = runTest(testDispatcher) {
+        val viewModel = MainScreenViewModel(watchedFirstPage("c1") { FetchMoreResult(emptyList(), mapOf("test" to "c1")) }, testDispatcher)
+        viewModel.markAsWatched(post("seen"))
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.exploreState.value
+        assert((state as? MainScreenUiState.Error)?.throwable is RedditError.NetworkError) { "got $state" }
+    }
+
+    @Test
     fun `only a network load gets a new load id`() = runTest(testDispatcher) {
         val viewModel = MainScreenViewModel(FakeRepository(fetchResult = { flowOf(listOf(post("a"), post("b"))) }), testDispatcher)
         fun loadId() = (viewModel.exploreState.value as MainScreenUiState.Success).loadId

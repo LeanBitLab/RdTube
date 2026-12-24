@@ -362,6 +362,7 @@ class MainScreenViewModel(
     private var currentVideoSearchQuery: String = ""
     private var currentVideoSearchSort: String = "relevance"
     private var currentVideoSearchSubreddit: String? = null
+    private var currentVideoSearchMode: String = ""
 
     fun searchVideos(query: String, sort: String = "relevance", immediate: Boolean = false, subreddit: String? = null) {
         resetLoadMore("search_videos")
@@ -380,6 +381,7 @@ class MainScreenViewModel(
         currentVideoSearchQuery = trimmed
         currentVideoSearchSort = sort
         currentVideoSearchSubreddit = cleanSub
+        currentVideoSearchMode = mediaModeSuffix()
 
         val cacheKey = (if (cleanSub != null) "$cleanSub:$trimmed:$sort" else "$trimmed:$sort") + mediaModeSuffix()
         val cached = videoSearchCache[cacheKey]
@@ -423,6 +425,8 @@ class MainScreenViewModel(
         val currentList = _videoSearchResults.value
         val after = videoSearchAfter ?: return  // no more pages
         if (query.length < 2 || _isVideoSearchingMore.value || _isVideoSearching.value) return
+        // The content settings changed since the search: start over instead of mixing both
+        if (currentVideoSearchMode != mediaModeSuffix()) return searchVideos(query, sort, immediate = true, subreddit = sub)
 
         val cacheKey = (if (sub != null) "$sub:$query:$sort" else "$query:$sort") + mediaModeSuffix()
 
@@ -586,20 +590,23 @@ class MainScreenViewModel(
             if (cursors.values.all { it == null }) return emptyList()
             val page = dataRepository.fetchMoreVideos(query, cursors, sort, feed).first()
             dataRepository.saveAfterMap(page.afterMap, feed)
+            // No post and no cursor moved: the page failed to load, which is not "everything watched"
+            if (page.posts.isEmpty() && page.afterMap == cursors) throw RedditError.NetworkError("Could not load more videos. Check your connection.")
             val unseen = page.posts.filter { !isHidden(it.id) }.distinctBy { it.id }
             if (unseen.isNotEmpty()) return unseen
         }
         return emptyList()
     }
 
-    fun refreshExplore(query: String = exploreQuery, forceRefresh: Boolean = false) {
+    /** Returns the load, so that a caller can wait for its end. */
+    fun refreshExplore(query: String = exploreQuery, forceRefresh: Boolean = false): Job {
         if (query != exploreQuery) {
             setSubredditSearchActive(false)
         }
         exploreQuery = query
         exploreJob?.cancel()
         resetLoadMore("explore")
-        exploreJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             val sortVal = currentSort.value
             val keySort = sortVal + mediaModeSuffix()
             val cacheKey = "explore_${query}_$keySort"
@@ -649,13 +656,16 @@ class MainScreenViewModel(
                 }
             }
         }
+        exploreJob = job
+        return job
     }
 
-    fun refreshSubscribed(query: String, forceRefresh: Boolean = false) {
+    /** Returns the load, so that a caller can wait for its end. */
+    fun refreshSubscribed(query: String, forceRefresh: Boolean = false): Job {
         subscribedQuery = query
         subscribedJob?.cancel()
         resetLoadMore("subscribed")
-        subscribedJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             if (query.isEmpty()) {
                 _subscribedState.value = MainScreenUiState.Error(RedditError.Unknown("No subscribed subreddits. Use the search icon to add subreddits."))
                 return@launch
@@ -709,6 +719,8 @@ class MainScreenViewModel(
                 }
             }
         }
+        subscribedJob = job
+        return job
     }
 
     fun loadMore(isExplore: Boolean) {
