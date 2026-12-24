@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
 import com.lean.reddittube.BuildConfig
@@ -168,14 +169,17 @@ object AppUpdater {
         }
     }
 
-    /** Opens the system installer; first sends the user to the "install unknown apps" switch if it is off. */
-    fun install(context: Context, file: File) {
-        if (!context.packageManager.canRequestPackageInstalls()) {
+    /**
+     * Opens the system installer. If the "install unknown apps" switch is off it opens that switch instead and
+     * returns false: the caller must offer the install again. Before Android 8 the installer asks by itself.
+     */
+    fun install(context: Context, file: File): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             context.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
-            return
+            return false
         }
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", file)
         context.startActivity(
@@ -183,5 +187,6 @@ object AppUpdater {
                 .setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
         )
+        return true
     }
 }
