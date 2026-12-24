@@ -140,21 +140,24 @@ fun SearchPage(
     val hapticFeedback = LocalHapticFeedback.current
     val sharedPreferences = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE) }
     
-    var activeSubredditFilter by remember(currentSubreddit) { mutableStateOf(currentSubreddit) }
+    var activeSubredditFilter by rememberSaveable { mutableStateOf(currentSubreddit) }
     var selectedTab by rememberSaveable { mutableStateOf(if (currentSubreddit != null) SearchTab.VIDEOS else SearchTab.SUBREDDITS) }
     var selectedVideoFilter by rememberSaveable { mutableStateOf(SearchVideoFilter.RELEVANCE) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
+    // Only when the subreddit changes: returning to this page keeps the filter and tab the user picked
+    var appliedSubreddit by rememberSaveable { mutableStateOf(currentSubreddit) }
     LaunchedEffect(currentSubreddit) {
-        if (currentSubreddit != null) {
+        if (currentSubreddit != appliedSubreddit) {
+            appliedSubreddit = currentSubreddit
             activeSubredditFilter = currentSubreddit
-            selectedTab = SearchTab.VIDEOS
+            if (currentSubreddit != null) selectedTab = SearchTab.VIDEOS
         }
     }
 
     var recentSearches by remember {
         mutableStateOf(
-            sharedPreferences.getStringSet("search_history", emptySet())?.toList() ?: emptyList()
+            readSearchHistory(sharedPreferences)
         )
     }
 
@@ -198,7 +201,7 @@ fun SearchPage(
         if (clean.isNotBlank()) {
             val updated = (listOf(clean) + recentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(10)
             recentSearches = updated
-            sharedPreferences.edit().putStringSet("search_history", updated.toSet()).apply()
+            writeSearchHistory(sharedPreferences, updated)
         }
     }
 
@@ -206,7 +209,7 @@ fun SearchPage(
         val clean = query.trim().lowercase().removePrefix("r/")
         val updated = recentSearches.filterNot { it.equals(clean, ignoreCase = true) }
         recentSearches = updated
-        sharedPreferences.edit().putStringSet("search_history", updated.toSet()).apply()
+        writeSearchHistory(sharedPreferences, updated)
     }
 
     val handleSelectSubreddit: (String) -> Unit = { sub ->
@@ -218,8 +221,10 @@ fun SearchPage(
     }
 
     val cleanQuery = searchQuery.trim().lowercase().removePrefix("r/")
+    // Subreddit names have no spaces, the search text keeps them
+    val typedSubreddit = cleanQuery.replace(" ", "")
     val displaySubList = if (cleanQuery.isNotBlank()) {
-        (listOf(cleanQuery) + searchResults).filter { it.isNotBlank() }.distinct()
+        (listOf(typedSubreddit) + searchResults).filter { it.isNotBlank() }.distinct()
     } else {
         POPULAR_SUBREDDITS.filter { !currentSubscribed.contains(it.lowercase()) }
     }
@@ -558,7 +563,7 @@ fun SearchPage(
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                             focusField()
                                             recentSearches = emptyList()
-                                            sharedPreferences.edit().remove("search_history").apply()
+                                            writeSearchHistory(sharedPreferences, emptyList())
                                         }
                                     )
                                 }
@@ -649,7 +654,7 @@ fun SearchPage(
 
                         items(displaySubList, key = { sub -> sub }) { sub ->
                             val isSubbed = currentSubscribed.contains(sub.lowercase())
-                            val isExactTyped = cleanQuery.isNotBlank() && sub.equals(cleanQuery, ignoreCase = true)
+                            val isExactTyped = cleanQuery.isNotBlank() && sub.equals(typedSubreddit, ignoreCase = true)
 
                             Surface(
                                 modifier = Modifier
@@ -749,7 +754,7 @@ fun SearchPage(
                                         .padding(vertical = 4.dp)
                                 ) {
                                     Text(
-                                        text = subredditSearchError ?: "No other communities found for \"$cleanQuery\". You can still ${if (fieldFocus != null) "select" else "tap"} r/$cleanQuery above to browse it directly.",
+                                        text = subredditSearchError ?: "No other communities found for \"$cleanQuery\". You can still ${if (fieldFocus != null) "select" else "tap"} r/$typedSubreddit above to browse it directly.",
                                         color = TextMuted,
                                         fontSize = 12.sp,
                                         modifier = Modifier.padding(14.dp)
@@ -866,7 +871,7 @@ fun SearchPage(
                                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     focusField()
                                                     recentSearches = emptyList()
-                                                    sharedPreferences.edit().remove("search_history").apply()
+                                                    writeSearchHistory(sharedPreferences, emptyList())
                                                 }
                                             )
                                         }
@@ -1209,3 +1214,17 @@ fun SearchPage(
             }
         }
     }
+
+private const val KEY_SEARCH_HISTORY = "search_history_list"
+
+/** Newest first. Older versions kept a string set, which loses the order; it is read once. */
+internal fun readSearchHistory(prefs: android.content.SharedPreferences): List<String> {
+    val saved = prefs.getString(KEY_SEARCH_HISTORY, null)
+        ?: return prefs.getStringSet("search_history", emptySet()).orEmpty().toList()
+    val array = org.json.JSONArray(saved)
+    return List(array.length()) { array.getString(it) }
+}
+
+internal fun writeSearchHistory(prefs: android.content.SharedPreferences, searches: List<String>) {
+    prefs.edit().putString(KEY_SEARCH_HISTORY, org.json.JSONArray(searches).toString()).remove("search_history").apply()
+}

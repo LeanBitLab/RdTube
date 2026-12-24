@@ -41,6 +41,8 @@ fun PlayerScreen(
     val feed = viewModel.playerFeed
 
     val tv = isTvMode(LocalContext.current)
+    // After Android ended the app in the background the player is restored without its videos
+    LaunchedEffect(Unit) { if (list.isEmpty()) onBack() }
     var activeCommentPost by remember { mutableStateOf<RedditPost?>(null) }
 
     // The live feed (explore/subscribed) only adds posts at the end, so load-more grows the pager. A refresh or a
@@ -81,7 +83,7 @@ fun PlayerScreen(
                 onLike = viewModel::toggleLike,
                 likedIds = likedIds,
                 // The TV home opens the feed itself, so it can switch to Explore and focus it
-                onSubredditClick = { sub -> if (tv) tvOpenSubreddit = sub else viewModel.refreshExplore(sub); onBack() },
+                onSubredditClick = { sub -> if (tv) tvOpenSubreddit = sub else { viewModel.exploreRequested = true; viewModel.refreshExplore(sub) }; onBack() },
                 onCommentClick = { activeCommentPost = it },
                 onLoadMore = { if (feed != "other") viewModel.loadMore(feed != "subscribed") },
                 onRefresh = {

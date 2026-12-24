@@ -80,6 +80,8 @@ class MainScreenViewModel(
         private set
     var subscribedQuery = ""
         private set
+    /** Set when a subreddit is picked in the player, so that Home shows Explore when it returns. */
+    var exploreRequested = false
 
     var currentSort: SortOption by mutableStateOf(SortOption.HOT)
         private set

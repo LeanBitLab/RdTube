@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -67,6 +68,10 @@ fun LibraryPage(
     var showClearHistoryDialog by remember { mutableStateOf(false) }
 
     val likedPosts = remember(likedIds) { viewModel.getLikedPosts() }
+
+    // One scroll position per list
+    val historyGrid = rememberLazyGridState()
+    val likedGrid = rememberLazyGridState()
 
     val currentVideoList = if (selectedSegment == LibrarySegment.LIKED) likedPosts else watchedPosts
 
@@ -305,6 +310,7 @@ fun LibraryPage(
                     LazyVerticalGrid(
                         // Same cards and column count as the TV home grid; a card is a single D-pad target
                         columns = GridCells.Fixed(columns),
+                        state = if (selectedSegment == LibrarySegment.LIKED) likedGrid else historyGrid,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
