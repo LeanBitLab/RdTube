@@ -129,6 +129,16 @@ fun AboutPage(
         )
     }
 
+    // Changing the client ID ends the login made with the old one
+    val recheckLogin: () -> Unit = {
+        if (isLoggedIn && !RedditOAuthHelper.isLoggedIn(context)) {
+            isLoggedIn = false
+            username = null
+            Toast.makeText(context, "Log in again: the login belonged to the previous Client ID", Toast.LENGTH_LONG).show()
+        }
+    }
+    val badRedirectText = "RdTube cannot receive this Redirect URI. Register rdtube://oauth in your Reddit app."
+
     if (showClientIdDialog) {
         ApiKeyInputDialog(
             title = "Reddit API Client ID",
@@ -138,11 +148,13 @@ fun AboutPage(
             onSave = { newId ->
                 customClientId = newId
                 RedditOAuthHelper.setCustomClientId(context, newId)
+                recheckLogin()
                 Toast.makeText(context, if (newId.isNotEmpty()) "Custom Client ID saved" else "Reset to default Client ID", Toast.LENGTH_SHORT).show()
             },
             onReset = {
                 customClientId = ""
                 RedditOAuthHelper.setCustomClientId(context, "")
+                recheckLogin()
                 Toast.makeText(context, "Reset to default RedReader Client ID", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showClientIdDialog = false }
@@ -176,9 +188,13 @@ fun AboutPage(
             placeholder = "e.g. redreader://rr_oauth_redir or rdtube://oauth",
             hint = "OAuth callback URI configured in your Reddit App settings.",
             onSave = { newUri ->
-                customRedirectUri = newUri
-                RedditOAuthHelper.setCustomRedirectUri(context, newUri)
-                Toast.makeText(context, if (newUri.isNotEmpty()) "Custom Redirect URI saved" else "Reset to default Redirect URI", Toast.LENGTH_SHORT).show()
+                if (newUri.isNotBlank() && !RedditOAuthHelper.canReceiveRedirect(context, newUri)) {
+                    Toast.makeText(context, badRedirectText, Toast.LENGTH_LONG).show()
+                } else {
+                    customRedirectUri = newUri
+                    RedditOAuthHelper.setCustomRedirectUri(context, newUri)
+                    Toast.makeText(context, if (newUri.isNotEmpty()) "Custom Redirect URI saved" else "Reset to default Redirect URI", Toast.LENGTH_SHORT).show()
+                }
             },
             onReset = {
                 customRedirectUri = ""
@@ -523,7 +539,13 @@ fun AboutPage(
 
                     Button(
                         onClick = {
-                            RedditOAuthHelper.launchLogin(context)
+                            if (!RedditOAuthHelper.canReceiveRedirect(context, RedditOAuthHelper.getRedirectUri(context))) {
+                                Toast.makeText(context, badRedirectText, Toast.LENGTH_LONG).show()
+                            } else try {
+                                RedditOAuthHelper.launchLogin(context)
+                            } catch (e: android.content.ActivityNotFoundException) {
+                                Toast.makeText(context, "No browser found to sign in with", Toast.LENGTH_LONG).show()
+                            }
                         },
                         modifier = Modifier
                             .fillMaxWidth()
@@ -631,6 +653,7 @@ fun AboutPage(
                         onCheckedChange = { checked ->
                             isOverridesEnabled = checked
                             RedditOAuthHelper.setOverridesEnabled(context, checked)
+                            recheckLogin()
                             Toast.makeText(
                                 context,
                                 if (checked) "Custom API key overrides enabled" else "Using default RedReader API keys",

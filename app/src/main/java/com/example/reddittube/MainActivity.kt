@@ -45,7 +45,9 @@ class MainActivity : ComponentActivity() {
         }
 
         // A recreated activity replays the old callback intent, whose one-time code is already used
-        if (savedInstanceState == null) handleIntent(intent)
+        // and reopening from Recents replays the link that first started the app
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) handleIntent(intent)
 
         setContent {
             RdTubeTheme(darkTheme = true, dynamicColor = false) {
