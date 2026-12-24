@@ -116,6 +116,12 @@ fun SearchPage(
     onLoadMoreSubreddits: () -> Unit = {},
     isSubredditSearching: Boolean = false,
     isSubredditSearchingMore: Boolean = false,
+    /** Whether the search has another page; without one the "Load More" button is hidden. */
+    hasMoreSubreddits: Boolean = false,
+    hasMoreVideos: Boolean = false,
+    /** Set when the search failed, so that it is not shown as "nothing found". */
+    subredditSearchError: String? = null,
+    videoSearchError: String? = null,
     videoSearchResults: List<RedditPost>,
     isVideoSearching: Boolean,
     onLoadMoreVideos: () -> Unit = {},
@@ -180,6 +186,10 @@ fun SearchPage(
             } else {
                 onVideoSearchQuery(searchQuery, selectedVideoFilter.sortParam, false, activeSubredditFilter)
             }
+        } else {
+            // An empty box shows the suggestions on both tabs, however it was emptied
+            onSearchQuery("", true)
+            onVideoSearchQuery("", selectedVideoFilter.sortParam, true, activeSubredditFilter)
         }
     }
 
@@ -739,7 +749,7 @@ fun SearchPage(
                                         .padding(vertical = 4.dp)
                                 ) {
                                     Text(
-                                        text = "No other communities found for \"$cleanQuery\". You can still ${if (fieldFocus != null) "select" else "tap"} r/$cleanQuery above to browse it directly.",
+                                        text = subredditSearchError ?: "No other communities found for \"$cleanQuery\". You can still ${if (fieldFocus != null) "select" else "tap"} r/$cleanQuery above to browse it directly.",
                                         color = TextMuted,
                                         fontSize = 12.sp,
                                         modifier = Modifier.padding(14.dp)
@@ -748,7 +758,7 @@ fun SearchPage(
                             }
                         }
 
-                        if (cleanQuery.isNotBlank() && (displaySubList.size >= 8 || isSubredditSearchingMore)) {
+                        if (cleanQuery.isNotBlank() && ((hasMoreSubreddits && searchResults.isNotEmpty()) || isSubredditSearchingMore)) {
                             item {
                                 Column(
                                     modifier = Modifier
@@ -1004,7 +1014,7 @@ fun SearchPage(
                                                 else if (activeSubredditFilter != null)
                                                     "Type any keyword above to find playable video clips in r/$activeSubredditFilter."
                                                 else
-                                                    "Type any keyword below to find playable video clips Reddit-wide.",
+                                                    "Type any keyword above to find playable video clips Reddit-wide.",
                                                 color = TextMuted,
                                                 fontSize = 12.sp,
                                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -1053,16 +1063,33 @@ fun SearchPage(
                                             Icon(Icons.Default.SearchOff, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(24.dp))
                                         }
                                         Spacer(Modifier.height(12.dp))
-                                        Text("No Videos Found", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        Text(if (videoSearchError != null) "Search Failed" else "No Videos Found", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(6.dp))
                                         Text(
-                                            text = "No playable video posts matched \"$searchQuery\". Try different keywords or switch filters.",
+                                            text = videoSearchError ?: if (hasMoreVideos) "No playable videos in the first results for \"$searchQuery\". There are more to look through."
+                                                else "No playable video posts matched \"$searchQuery\". Try different keywords or switch filters.",
                                             color = TextMuted,
                                             fontSize = 12.sp,
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                             lineHeight = 16.sp
                                         )
                                         Spacer(Modifier.height(16.dp))
+                                        if (videoSearchError != null || hasMoreVideos) {
+                                            Button(
+                                                onClick = {
+                                                    focusField()
+                                                    if (videoSearchError != null) onVideoSearchQuery(searchQuery, selectedVideoFilter.sortParam, true, activeSubredditFilter)
+                                                    else onLoadMoreVideos()
+                                                },
+                                                enabled = !isVideoSearchingMore,
+                                                colors = ButtonDefaults.buttonColors(containerColor = SearchButtonBg, contentColor = Color.White),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.focusRing(10.dp)
+                                            ) {
+                                                Text(if (videoSearchError != null) "Try Again" else if (isVideoSearchingMore) "Searching..." else "Search Further", fontSize = 12.5.sp)
+                                            }
+                                            Spacer(Modifier.height(8.dp))
+                                        }
                                         Button(
                                             onClick = {
                                                 focusField()
@@ -1126,7 +1153,7 @@ fun SearchPage(
                                     )
                                 }
 
-                                if (cleanQuery.isNotBlank() && (videoSearchResults.size >= 8 || isVideoSearchingMore)) {
+                                if (cleanQuery.isNotBlank() && (hasMoreVideos || isVideoSearchingMore)) {
                                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                                         Column(
                                             modifier = Modifier

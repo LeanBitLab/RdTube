@@ -51,13 +51,14 @@ fun PlayerScreen(
         else -> list
     }
     var posts by remember(list) { mutableStateOf((list + liveData).distinctBy { it.id }) }
-    // Pull-to-refresh is the one time the new feed replaces the opened list
-    var replaceWith by remember(list) { mutableStateOf<List<RedditPost>?>(null) }
+    // Pull-to-refresh is the one time the new feed replaces the opened list. It first shows the cached list again,
+    // so wait for a load with a newer id than the one on screen.
+    var refreshedFrom by remember(list) { mutableStateOf<Long?>(null) }
     val liveState = if (feed == "subscribed") subscribedState else exploreState
-    LaunchedEffect(list, liveData) {
-        val beforeRefresh = replaceWith
-        if (beforeRefresh != null && liveState is MainScreenUiState.Success && liveData != beforeRefresh) {
-            replaceWith = null
+    LaunchedEffect(list, liveState) {
+        val loadedBefore = refreshedFrom
+        if (loadedBefore != null && liveState is MainScreenUiState.Success && liveState.loadId > loadedBefore) {
+            refreshedFrom = null
             posts = liveData
         } else posts = (posts + liveData).distinctBy { it.id }
     }
@@ -84,7 +85,7 @@ fun PlayerScreen(
                 onCommentClick = { activeCommentPost = it },
                 onLoadMore = { if (feed != "other") viewModel.loadMore(feed != "subscribed") },
                 onRefresh = {
-                    if (feed != "other") replaceWith = liveData
+                    if (feed != "other") refreshedFrom = viewModel.lastLoadId
                     if (feed == "subscribed") viewModel.refreshSubscribed(viewModel.subscribedQuery, forceRefresh = true)
                     else viewModel.refreshExplore(forceRefresh = true)
                 },
