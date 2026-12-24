@@ -33,6 +33,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -99,10 +102,12 @@ fun LibraryPage(
                 LibrarySegment.entries.forEach { segment ->
                     val isSelected = segment == selectedSegment
                     Surface(
+                        selected = isSelected,
                         onClick = { selectedSegment = segment },
                         shape = RoundedCornerShape(12.dp),
                         color = if (isSelected) Color.White else Color.Transparent,
                         modifier = Modifier.weight(1f).then(if (isSelected) Modifier.focusRequester(segmentFocus) else Modifier).focusRing(12.dp).darkRingWhenFocused(isSelected, 12.dp)
+                            .semantics { role = Role.Tab }
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 8.dp),
@@ -111,7 +116,7 @@ fun LibraryPage(
                         ) {
                             Icon(
                                 segment.icon,
-                                contentDescription = segment.title,
+                                contentDescription = null,
                                 tint = if (isSelected) Color.Black else TextSecondary,
                                 modifier = Modifier.size(15.dp)
                             )

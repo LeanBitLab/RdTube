@@ -7,14 +7,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +38,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,7 @@ import com.lean.reddittube.ui.main.components.CommentsBottomSheet
 import com.lean.reddittube.ui.main.components.SearchBottomSheet
 import com.lean.reddittube.ui.main.components.SectionLoadingIndicator
 import com.lean.reddittube.ui.main.components.SupportDialog
+import com.lean.reddittube.ui.main.components.focusRing
 import com.lean.reddittube.ui.main.components.shouldShowSupportDialog
 import com.lean.reddittube.ui.main.components.SortBottomSheet
 import com.lean.reddittube.ui.main.components.ThumbnailImage
@@ -521,9 +525,11 @@ private fun FloatingPillNavBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clickable(
+                            .selectable(
+                                selected = isSelected,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
+                                role = Role.Tab,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onTabSelected(tab)
@@ -537,7 +543,7 @@ private fun FloatingPillNavBar(
                         ) {
                             Icon(
                                 imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.title,
+                                contentDescription = null,
                                 tint = if (isSelected) Color.Black else TextSecondary,
                                 modifier = Modifier.size(19.dp)
                             )
@@ -829,11 +835,11 @@ fun VideoCard(
     /** Long press hides the card; null for lists that cannot remove it. */
     onRemoveVideo: ((RedditPost) -> Unit)? = null
 ) {
-    val hapticFeedback = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     var isHiding by remember { mutableStateOf(false) }
 
-    var isPressed by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
         targetValue = if (isPressed) 0.985f else 1f,
         animationSpec = spring(
@@ -854,26 +860,26 @@ fun VideoCard(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(post.id) {
-                    detectTapGestures(
-                        onPress = {
-                            isPressed = true
-                            tryAwaitRelease()
-                            isPressed = false
-                        },
-                        onLongPress = if (onRemoveVideo == null) null else { _ ->
+                .focusRing(16.dp)
+                // Not a bare gesture detector: screen readers and keyboards must be able to play and hide too
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClickLabel = "Play",
+                    onLongClickLabel = if (onRemoveVideo == null) null else "Hide video",
+                    onLongClick = if (onRemoveVideo == null) null else {
+                        {
                             if (!isHiding) {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                 isHiding = true
                                 coroutineScope.launch {
                                     delay(300)
                                     onRemoveVideo(post)
                                 }
                             }
-                        },
-                        onTap = { if (!isHiding) onClick() }
-                    )
-                },
+                        }
+                    },
+                    onClick = { if (!isHiding) onClick() }
+                ),
             shape = RoundedCornerShape(16.dp),
             color = SurfaceCard,
             shadowElevation = 0.dp
@@ -1005,7 +1011,7 @@ fun VideoCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onLike(post) }
+                                    .toggleable(value = isLiked, role = Role.Switch) { onLike(post) }
                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                             ) {
                                 Icon(

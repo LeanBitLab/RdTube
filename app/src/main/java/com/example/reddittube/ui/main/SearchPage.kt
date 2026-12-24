@@ -58,6 +58,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -485,12 +488,14 @@ fun SearchPage(
                 SearchTab.entries.forEach { tab ->
                     val isSelected = selectedTab == tab
                     Surface(
+                        selected = isSelected,
                         onClick = { selectedTab = tab },
                         shape = RoundedCornerShape(11.dp),
                         color = if (isSelected) Color.White else Color.Transparent,
                         modifier = Modifier.weight(1f)
                             .then(if (isSelected) Modifier.focusRequester(tabFocus) else Modifier)
                             .focusRing(11.dp).darkRingWhenFocused(isSelected, 11.dp)
+                            .semantics { role = Role.Tab }
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 7.dp),
