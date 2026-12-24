@@ -682,7 +682,6 @@ Box(
                         useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setBackgroundColor(android.graphics.Color.BLACK)
-                        keepScreenOn = true
                     }
                 },
                 update = { pv ->
