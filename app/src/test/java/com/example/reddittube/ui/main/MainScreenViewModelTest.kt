@@ -637,4 +637,56 @@ class MainScreenViewModelTest {
         Mockito.`when`(prefs.getString(Mockito.eq("search_history_list"), Mockito.any())).thenReturn("""["zebra","ant","moth"]""")
         assert(readSearchHistory(prefs) == listOf("zebra", "ant", "moth"))
     }
+
+    @Test
+    fun `a page asked for during a refresh does not join the fresh list`() = runTest(testDispatcher) {
+        var fetches = 0
+        val repo = FakeRepository(
+            fetchResult = { val first = fetches++ == 0; flow { if (first) emit(listOf(post("old"))) else { kotlinx.coroutines.delay(1_000); emit(listOf(post("fresh"))) } } },
+            fetchMoreResult = { flow { kotlinx.coroutines.delay(5_000); emit(FetchMoreResult(listOf(post("old_page")), mapOf("test" to "x"))) } }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+        viewModel.refreshExplore(forceRefresh = true)
+        testDispatcher.scheduler.advanceTimeBy(500)
+        viewModel.loadMore(true)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.exploreState.value as MainScreenUiState.Success
+        assert(state.data.map { it.id } == listOf("fresh") && !state.isLoadingMore) { "got $state" }
+    }
+
+    @Test
+    fun `a post hidden during a refresh that finds nothing new stays hidden`() = runTest(testDispatcher) {
+        var fetches = 0
+        val repo = FakeRepository(fetchResult = {
+            val first = fetches++ == 0
+            flow { if (first) emit(listOf(post("a"), post("b"))) else { kotlinx.coroutines.delay(1_000); emit(listOf(post("a"))) } }
+        })
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+        viewModel.refreshExplore(forceRefresh = true)
+        testDispatcher.scheduler.advanceTimeBy(500)
+        viewModel.hidePost(post("a"))
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val data = (viewModel.exploreState.value as MainScreenUiState.Success).data
+        assert(data.map { it.id } == listOf("b")) { "got ${data.map { it.id }}" }
+    }
+
+    @Test
+    fun `typed text becomes a valid subreddit name or none`() {
+        val cases = mapOf("/r/Aww" to "aww", "r/aww/" to "aww", "ask reddit" to "askreddit", "funny+videos" to "funny+videos",
+            "c++" to "", "pets & animals" to "", " " to "")
+        for ((typed, name) in cases) assert(typedSubredditName(typed) == name) { "$typed -> ${typedSubredditName(typed)}" }
+    }
+
+    @Test
+    fun `just under a year is 11 months, not 12`() {
+        val now = System.currentTimeMillis() / 1000
+        assert(com.lean.reddittube.utils.formatRelativeTime(now - 362 * 86400L) == "11mo ago")
+        assert(com.lean.reddittube.utils.formatRelativeTime(now - 366 * 86400L) == "1y ago")
+    }
 }

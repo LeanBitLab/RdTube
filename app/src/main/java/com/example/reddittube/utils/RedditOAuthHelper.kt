@@ -153,7 +153,7 @@ object RedditOAuthHelper {
 
     fun getUsername(context: Context): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_USERNAME, null)
+        return prefs.getString(KEY_USERNAME, null)?.takeIf { it.isNotBlank() }
     }
 
     /** Drops only the user's tokens: a login that is under way keeps its OAuth state. */

@@ -223,11 +223,11 @@ fun SearchPage(
         onSubredditSelect(clean)
     }
 
-    val cleanQuery = searchQuery.trim().lowercase().removePrefix("r/")
+    val cleanQuery = searchQuery.trim().lowercase().removePrefix("/").removePrefix("r/")
     // Subreddit names have no spaces, the search text keeps them
-    val typedSubreddit = cleanQuery.replace(" ", "")
+    val typedSubreddit = typedSubredditName(searchQuery)
     val displaySubList = if (cleanQuery.isNotBlank()) {
-        (listOf(typedSubreddit) + searchResults).filter { it.isNotBlank() }.distinct()
+        (listOf(typedSubreddit) + searchResults).filter { it.isNotBlank() }.distinctBy { it.lowercase() }
     } else {
         POPULAR_SUBREDDITS.filter { !currentSubscribed.contains(it.lowercase()) }
     }
@@ -759,7 +759,8 @@ fun SearchPage(
                                         .padding(vertical = 4.dp)
                                 ) {
                                     Text(
-                                        text = subredditSearchError ?: "No other communities found for \"$cleanQuery\". You can still ${if (fieldFocus != null) "select" else "tap"} r/$typedSubreddit above to browse it directly.",
+                                        text = subredditSearchError ?: "No other communities found for \"$cleanQuery\"." +
+                                            if (typedSubreddit.isEmpty()) "" else " You can still ${if (fieldFocus != null) "select" else "tap"} r/$typedSubreddit above to browse it directly.",
                                         color = TextMuted,
                                         fontSize = 12.sp,
                                         modifier = Modifier.padding(14.dp)
@@ -1233,3 +1234,8 @@ internal fun readSearchHistory(prefs: android.content.SharedPreferences): List<S
 internal fun writeSearchHistory(prefs: android.content.SharedPreferences, searches: List<String>) {
     prefs.edit().putString(KEY_SEARCH_HISTORY, org.json.JSONArray(searches).toString()).remove("search_history").apply()
 }
+
+/** The subreddit a typed text stands for ("/r/Aww" -> "aww"), or "" when it cannot be a subreddit name. */
+internal fun typedSubredditName(text: String): String =
+    text.lowercase().filterNot { it.isWhitespace() }.removePrefix("/").removePrefix("r/").removeSuffix("/")
+        .takeIf { Regex("[a-z0-9_+]*[a-z0-9_]").matches(it) }.orEmpty()

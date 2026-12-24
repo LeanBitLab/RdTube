@@ -421,21 +421,23 @@ fun VideoPage(
     var hudJob by remember { mutableStateOf<Job?>(null) }
 
     // Downloader status
-    var downloadProgress by remember { mutableStateOf<String?>(null) }
+    val downloadProgress = DownloadHelper.running[post.id]
     val startDownload: () -> Unit = {
-        if (downloadProgress == null) {
-            coroutineScope.launch {
+        if (post.id !in DownloadHelper.running) {
+            val appContext = context.applicationContext
+            DownloadHelper.running[post.id] = "Starting download..."
+            DownloadHelper.scope.launch {
                 val dlUrl = com.lean.reddittube.utils.ExternalMediaResolver.getCachedRedgifsVideo(post.contentUrl.ifEmpty { post.videoUrl }) ?: post.fallbackUrl
                 DownloadHelper.downloadRedditVideo(
-                    context = context,
+                    context = appContext,
                     fallbackUrl = dlUrl,
                     dashUrl = if (com.lean.reddittube.utils.ExternalMediaResolver.isRedgifsUrl(post.contentUrl)) "" else post.dashUrl,
                     title = post.title,
-                    onProgress = { text -> downloadProgress = text },
+                    onProgress = { text -> DownloadHelper.running[post.id] = text },
                     onComplete = { success, result ->
-                        downloadProgress = null
-                        if (success) Toast.makeText(context, "Saved to Downloads: $result", Toast.LENGTH_LONG).show()
-                        else Toast.makeText(context, "Download failed: $result", Toast.LENGTH_LONG).show()
+                        DownloadHelper.running.remove(post.id)
+                        if (success) Toast.makeText(appContext, "Saved to Downloads: $result", Toast.LENGTH_LONG).show()
+                        else Toast.makeText(appContext, "Download failed: $result", Toast.LENGTH_LONG).show()
                     }
                 )
             }

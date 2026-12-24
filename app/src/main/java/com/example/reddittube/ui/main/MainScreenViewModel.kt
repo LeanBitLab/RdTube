@@ -173,6 +173,10 @@ class MainScreenViewModel(
     private val _watchedHistoryFlow = MutableStateFlow<List<RedditPost>>(getWatchedPosts())
     val watchedHistoryFlow: StateFlow<List<RedditPost>> = _watchedHistoryFlow.asStateFlow()
 
+    // Persistence: snapshot on Main (cheap), serialize up to 1000 posts to JSON off Main.
+    // A single-threaded dispatcher keeps writes in call order. Declared before the init blocks, which already save.
+    private val persistDispatcher = backgroundDispatcher.limitedParallelism(1)
+
     init {
         // trim to cap on load and prune any orphaned post/title entries
         if (watchedOrder.size > WATCHED_CAP) {
@@ -238,10 +242,6 @@ class MainScreenViewModel(
     }
 
     fun getLikedPosts(): List<RedditPost> = likedOrder.asReversed().mapNotNull { likedPostsMap[it] }
-
-    // Persistence: snapshot on Main (cheap), serialize up to 1000 posts to JSON off Main.
-    // A single-threaded dispatcher keeps writes in call order.
-    private val persistDispatcher = backgroundDispatcher.limitedParallelism(1)
 
     private fun saveLiked() {
         val ids = likedIdsSet.toSet()
@@ -626,6 +626,8 @@ class MainScreenViewModel(
             }
             try {
                 dataRepository.fetchRedditVideos(query, sortVal, "explore").collect { posts ->
+                    // A page asked for from the cached list belongs to the old cursors
+                    resetLoadMore("explore")
                     val filtered = posts.filter { !isHidden(it.id) }.distinctBy { it.id }
                         .ifEmpty { fetchUnseen(query, sortVal, "explore") }
                     if (filtered.isNotEmpty()) {
@@ -634,9 +636,7 @@ class MainScreenViewModel(
                         lastExploreRefreshTime[cacheKey] = System.currentTimeMillis()
                         _exploreState.value = MainScreenUiState.Success(filtered, loadId = ++lastLoadId)
                         saveExploreCache(query, keySort, filtered)
-                    } else if (cached.isNotEmpty()) {
-                        _exploreState.value = MainScreenUiState.Success(cached)
-                    } else {
+                    } else if (_exploreState.value !is MainScreenUiState.Success) { // the cached list, if any, stays as it is now
                         _exploreState.value = MainScreenUiState.Error(
                             RedditError.Unknown("You have watched everything found here. Try another sort or subreddit.")
                         )
@@ -689,6 +689,8 @@ class MainScreenViewModel(
             }
             try {
                 dataRepository.fetchRedditVideos(query, sortVal, "subscribed").collect { posts ->
+                    // A page asked for from the cached list belongs to the old cursors
+                    resetLoadMore("subscribed")
                     val filtered = posts.filter { !isHidden(it.id) }.distinctBy { it.id }
                         .ifEmpty { fetchUnseen(query, sortVal, "subscribed") }
                     if (filtered.isNotEmpty()) {
@@ -697,9 +699,7 @@ class MainScreenViewModel(
                         lastSubscribedRefreshTime[cacheKey] = System.currentTimeMillis()
                         _subscribedState.value = MainScreenUiState.Success(filtered, loadId = ++lastLoadId)
                         saveSubscribedCache(query, keySort, filtered)
-                    } else if (cached.isNotEmpty()) {
-                        _subscribedState.value = MainScreenUiState.Success(cached)
-                    } else {
+                    } else if (_subscribedState.value !is MainScreenUiState.Success) { // the cached list, if any, stays as it is now
                         _subscribedState.value = MainScreenUiState.Error(
                             RedditError.Unknown("You have watched everything found here. Try another sort or subreddit.")
                         )

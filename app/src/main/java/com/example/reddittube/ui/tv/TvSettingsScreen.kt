@@ -43,6 +43,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -180,7 +185,8 @@ private fun UpdateRows(prefs: android.content.SharedPreferences) {
 @Composable
 private fun ToggleRow(prefs: android.content.SharedPreferences, key: String, default: Boolean, title: String, subtitle: String) {
     var checked by remember { mutableStateOf(prefs.getBoolean(key, default)) }
-    SettingRow(title, subtitle, null, trailing = {
+    val state = Modifier.semantics { role = Role.Switch; toggleableState = ToggleableState(checked) }
+    SettingRow(title, subtitle, null, modifier = state, trailing = {
         // The row handles OK, so the switch only shows the state
         Switch(
             checked = checked, onCheckedChange = null,
@@ -298,7 +304,7 @@ private fun PairingDialog(onDone: () -> Unit) {
         val server = if (ip == null) null else TvPairing.Server(key) { token, user ->
             RedditOAuthHelper.saveSession(context, token, user)
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                Toast.makeText(context, "Connected as u/$user", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Connected as u/${user.ifBlank { "User" }}", Toast.LENGTH_LONG).show()
                 onDoneNow()
             }
         }

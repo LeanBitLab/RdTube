@@ -26,6 +26,10 @@ import com.lean.reddittube.util.MediaCacheManager
 // Simplified media downloader and muxer using entirely native platform APIs and Media3 CacheDataSource.
 @OptIn(UnstableApi::class)
 object DownloadHelper {
+    /** Downloads outlive the player page that started them, so they run here and not in its scope. */
+    val scope = kotlinx.coroutines.MainScope()
+    /** Progress text by post id while a download runs; Compose state. */
+    val running = androidx.compose.runtime.mutableStateMapOf<String, String>()
 
     suspend fun downloadRedditVideo(
         context: Context,

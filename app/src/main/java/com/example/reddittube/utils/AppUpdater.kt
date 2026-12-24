@@ -140,7 +140,7 @@ object AppUpdater {
     /** Downloads the APK into the cache, reporting 0..1 progress. Cancelling the coroutine stops it. */
     suspend fun download(context: Context, info: UpdateInfo, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "updates").apply { deleteRecursively(); mkdirs() }
-        val file = File(dir, "RdTube-${info.version}.apk")
+        val file = File(dir, "RdTube-${info.version}-${System.currentTimeMillis()}.apk") // a cancelled attempt may still delete its own file
         val conn = URL(info.apkUrl).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = 10_000; conn.readTimeout = 20_000

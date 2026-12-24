@@ -108,6 +108,11 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "Log in to Reddit in RdTube first, then scan again", Toast.LENGTH_LONG).show()
             return
         }
+        // The TV renews the login with the built-in Client ID, which Reddit refuses for a login made with another one
+        if (RedditOAuthHelper.getClientId(this) != RedditOAuthHelper.DEFAULT_CLIENT_ID) {
+            Toast.makeText(this, "Pairing needs a login without a custom Client ID. Turn off Overrides, log in again, then scan again.", Toast.LENGTH_LONG).show()
+            return
+        }
         android.app.AlertDialog.Builder(this)
             .setTitle("Pair with TV")
             .setMessage("Send your Reddit login to the TV at $host?\n\nOnly continue if you just opened pairing on your own TV.")

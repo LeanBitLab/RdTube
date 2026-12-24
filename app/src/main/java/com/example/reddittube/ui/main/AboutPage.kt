@@ -75,6 +75,15 @@ fun AboutPage(
     // Account state
     var isLoggedIn by remember { mutableStateOf(RedditOAuthHelper.isLoggedIn(context)) }
     var username by remember { mutableStateOf(RedditOAuthHelper.getUsername(context)) }
+    // The browser login finishes in MainActivity while this page is showing
+    DisposableEffect(sharedPreferences) {
+        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            isLoggedIn = RedditOAuthHelper.isLoggedIn(context)
+            username = RedditOAuthHelper.getUsername(context)
+        }
+        sharedPreferences.registerOnSharedPreferenceChangeListener(listener)
+        onDispose { sharedPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
 
     val accountBadge = when {
         isLoggedIn -> "u/${username ?: "User"}"
@@ -130,10 +139,10 @@ fun AboutPage(
     }
 
     // Changing the client ID ends the login made with the old one
-    val recheckLogin: () -> Unit = {
-        if (isLoggedIn && !RedditOAuthHelper.isLoggedIn(context)) {
-            isLoggedIn = false
-            username = null
+    val changeClient: (() -> Unit) -> Unit = { change ->
+        val wasLoggedIn = RedditOAuthHelper.isLoggedIn(context)
+        change()
+        if (wasLoggedIn && !RedditOAuthHelper.isLoggedIn(context)) {
             Toast.makeText(context, "Log in again: the login belonged to the previous Client ID", Toast.LENGTH_LONG).show()
         }
     }
@@ -147,14 +156,12 @@ fun AboutPage(
             hint = "Custom Reddit OAuth Client ID (Installed App type) for users with approved developer access or pre-existing apps.",
             onSave = { newId ->
                 customClientId = newId
-                RedditOAuthHelper.setCustomClientId(context, newId)
-                recheckLogin()
+                changeClient { RedditOAuthHelper.setCustomClientId(context, newId) }
                 Toast.makeText(context, if (newId.isNotEmpty()) "Custom Client ID saved" else "Reset to default Client ID", Toast.LENGTH_SHORT).show()
             },
             onReset = {
                 customClientId = ""
-                RedditOAuthHelper.setCustomClientId(context, "")
-                recheckLogin()
+                changeClient { RedditOAuthHelper.setCustomClientId(context, "") }
                 Toast.makeText(context, "Reset to default RedReader Client ID", Toast.LENGTH_SHORT).show()
             },
             onDismiss = { showClientIdDialog = false }
@@ -310,6 +317,7 @@ fun AboutPage(
                             listOf("High", "Balanced", "Data Saver").forEach { q ->
                                 val isSelected = thumbnailQuality == q
                                 Surface(
+                                    selected = isSelected,
                                     onClick = {
                                         thumbnailQuality = q
                                         sharedPreferences.edit().putString("pref_thumbnail_quality", q).apply()
@@ -353,6 +361,7 @@ fun AboutPage(
                             com.lean.reddittube.data.MediaMode.options.forEach { mode ->
                                 val isSelected = mediaMode == mode
                                 Surface(
+                                    selected = isSelected,
                                     onClick = {
                                         mediaMode = mode
                                         sharedPreferences.edit().putString(com.lean.reddittube.data.MediaMode.PREF, mode).apply()
@@ -395,6 +404,7 @@ fun AboutPage(
                             listOf("Lite (5)", "Balanced (10)", "Max (20)").forEach { depth ->
                                 val isSelected = prefetchDepth == depth
                                 Surface(
+                                    selected = isSelected,
                                     onClick = {
                                         prefetchDepth = depth
                                         sharedPreferences.edit().putString("pref_prefetch_depth", depth).apply()
@@ -600,8 +610,7 @@ fun AboutPage(
                         Spacer(Modifier.height(2.dp))
                         Button(
                             onClick = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.reddit.com/prefs/apps"))
-                                context.startActivity(intent)
+                                openLink(context, "https://www.reddit.com/prefs/apps")
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -652,8 +661,7 @@ fun AboutPage(
                         checked = isOverridesEnabled,
                         onCheckedChange = { checked ->
                             isOverridesEnabled = checked
-                            RedditOAuthHelper.setOverridesEnabled(context, checked)
-                            recheckLogin()
+                            changeClient { RedditOAuthHelper.setOverridesEnabled(context, checked) }
                             Toast.makeText(
                                 context,
                                 if (checked) "Custom API key overrides enabled" else "Using default RedReader API keys",
@@ -831,8 +839,7 @@ fun AboutPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/sponsors/LeanBitLab"))
-                                context.startActivity(intent)
+                                openLink(context, "https://github.com/sponsors/LeanBitLab")
                             },
                         shape = RoundedCornerShape(12.dp),
                         color = SettingsSubCardBg
@@ -853,8 +860,7 @@ fun AboutPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://opencollective.com/leanbitlab-org"))
-                                context.startActivity(intent)
+                                openLink(context, "https://opencollective.com/leanbitlab-org")
                             },
                         shape = RoundedCornerShape(12.dp),
                         color = SettingsSubCardBg
@@ -890,8 +896,7 @@ fun AboutPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/LeanBitLab"))
-                                context.startActivity(intent)
+                                openLink(context, "https://t.me/LeanBitLab")
                             },
                         shape = RoundedCornerShape(12.dp),
                         color = SettingsSubCardBg
@@ -912,8 +917,7 @@ fun AboutPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.reddit.com/r/LeanBitLab_/"))
-                                context.startActivity(intent)
+                                openLink(context, "https://www.reddit.com/r/LeanBitLab_/")
                             },
                         shape = RoundedCornerShape(12.dp),
                         color = SettingsSubCardBg
@@ -940,8 +944,7 @@ fun AboutPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://x.com/LeanBitLab"))
-                                context.startActivity(intent)
+                                openLink(context, "https://x.com/LeanBitLab")
                             },
                         shape = RoundedCornerShape(12.dp),
                         color = SettingsSubCardBg
@@ -962,8 +965,7 @@ fun AboutPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/@LeanBitLab"))
-                                context.startActivity(intent)
+                                openLink(context, "https://www.youtube.com/@LeanBitLab")
                             },
                         shape = RoundedCornerShape(12.dp),
                         color = SettingsSubCardBg
@@ -990,8 +992,7 @@ fun AboutPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://discord.gg/StrXS7PZqm"))
-                                context.startActivity(intent)
+                                openLink(context, "https://discord.gg/StrXS7PZqm")
                             },
                         shape = RoundedCornerShape(12.dp),
                         color = SettingsSubCardBg
@@ -1020,8 +1021,7 @@ fun AboutPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/LeanBitLab/RdTube"))
-                                context.startActivity(intent)
+                                openLink(context, "https://github.com/LeanBitLab/RdTube")
                             },
                         shape = RoundedCornerShape(12.dp),
                         color = SettingsSubCardBg
@@ -1042,8 +1042,7 @@ fun AboutPage(
                             .weight(1f)
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/LeanBitLab/RdTube/issues"))
-                                context.startActivity(intent)
+                                openLink(context, "https://github.com/LeanBitLab/RdTube/issues")
                             },
                         shape = RoundedCornerShape(12.dp),
                         color = SettingsSubCardBg
@@ -1114,6 +1113,7 @@ fun AboutPage(
                             com.lean.reddittube.utils.AppUpdater.frequencies.forEach { f ->
                                 val isSelected = updateFrequency == f
                                 Surface(
+                                    selected = isSelected,
                                     onClick = {
                                         updateFrequency = f
                                         sharedPreferences.edit().putString(com.lean.reddittube.utils.AppUpdater.PREF_FREQUENCY, f).apply()
@@ -1167,8 +1167,7 @@ fun AboutPage(
                 // View Releases on GitHub Button
                 Button(
                     onClick = {
-                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/LeanBitLab/RdTube/releases"))
-                        context.startActivity(intent)
+                        openLink(context, "https://github.com/LeanBitLab/RdTube/releases")
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1491,4 +1490,12 @@ private fun ApiKeyInputDialog(
         containerColor = Color(0xFF181818),
         shape = RoundedCornerShape(18.dp)
     )
+}
+
+private fun openLink(context: Context, url: String) {
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: android.content.ActivityNotFoundException) {
+        Toast.makeText(context, "No app found to open this link", Toast.LENGTH_LONG).show()
+    }
 }
