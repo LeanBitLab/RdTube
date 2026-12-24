@@ -23,6 +23,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
@@ -214,10 +216,10 @@ private fun ChoiceRow(title: String, subtitle: String, value: String, onCycle: (
 @Composable
 private fun SettingRow(
     title: String, subtitle: String, value: String?,
-    trailing: @Composable (() -> Unit)? = null, onClick: () -> Unit
+    trailing: @Composable (() -> Unit)? = null, modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(SurfaceRaised)
@@ -255,13 +257,22 @@ private fun AccountRows(prefs: android.content.SharedPreferences) {
     var pairing by remember { mutableStateOf(false) }
     SettingRow("Pair with Phone", "Send the login from RdTube on your phone, no typing needed", null) { pairing = true }
     if (pairing) PairingDialog(onDone = { pairing = false })
+    // The row that was pressed is gone after a login or logout: give the focus to the one in its place
+    val loginRow = remember { FocusRequester() }
+    var shownLogin by remember { mutableStateOf(loggedIn) }
+    LaunchedEffect(loggedIn) {
+        if (loggedIn == shownLogin) return@LaunchedEffect
+        shownLogin = loggedIn
+        withFrameNanos {}
+        loginRow.requestFocus()
+    }
     if (loggedIn) {
-        SettingRow("Log Out", "Remove this Reddit account from the app", null) {
+        SettingRow("Log Out", "Remove this Reddit account from the app", null, modifier = Modifier.focusRequester(loginRow)) {
             RedditOAuthHelper.logout(context)
             Toast.makeText(context, "Logged out from Reddit", Toast.LENGTH_SHORT).show()
         }
     } else {
-        SettingRow("Log In", "Opens the browser to sign in to Reddit", null) {
+        SettingRow("Log In", "Opens the browser to sign in to Reddit", null, modifier = Modifier.focusRequester(loginRow)) {
             try {
                 RedditOAuthHelper.launchLogin(context)
             } catch (e: android.content.ActivityNotFoundException) {
