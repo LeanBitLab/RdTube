@@ -687,126 +687,127 @@ Box(
                 },
                 modifier = Modifier.fillMaxSize()
             )
-        }
 
-        // Left edge: brightness edge drag gesture (systemGestureExclusion prevents OS edge back gesture conflict)
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .align(Alignment.CenterStart)
-                // Inset from the edge (system back gesture lives there) and wide enough to grab
-                .padding(start = 12.dp)
-                .width(52.dp)
-                .systemGestureExclusion()
-                .edgeGestureLock { onEdgeGesture(it) }
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            // Start from the level in use: another page may have changed it (negative: system level)
-                            if (activity != null) brightnessPercentage = activity.window.attributes.screenBrightness
-                            showBrightnessHud = true
-                            showVolumeHud = false
-                        },
-                        onDragEnd = {
-                            persistBrightness()
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(800)
-                                showBrightnessHud = false
-                            }
-                        },
-                        onDragCancel = {
-                            persistBrightness()
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(800)
-                                showBrightnessHud = false
-                            }
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            if (activity != null) {
-                                val sensitivity = 0.003f
-                                val currentBright = if (brightnessPercentage < 0f) {
+            // The edge zones are children of the gesture surface, so taps and sideways swipes they do not use reach it
+            // Left edge: brightness edge drag gesture (systemGestureExclusion prevents OS edge back gesture conflict)
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .align(Alignment.CenterStart)
+                    // Inset from the edge (system back gesture lives there) and wide enough to grab
+                    .padding(start = 12.dp)
+                    .width(52.dp)
+                    .systemGestureExclusion()
+                    .edgeGestureLock { onEdgeGesture(it) }
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                // Start from the level in use: another page may have changed it (negative: system level)
+                                if (activity != null) brightnessPercentage = activity.window.attributes.screenBrightness
+                                showBrightnessHud = true
+                                showVolumeHud = false
+                            },
+                            onDragEnd = {
+                                persistBrightness()
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(800)
+                                    showBrightnessHud = false
+                                }
+                            },
+                            onDragCancel = {
+                                persistBrightness()
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(800)
+                                    showBrightnessHud = false
+                                }
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                if (activity != null) {
+                                    val sensitivity = 0.003f
+                                    val currentBright = if (brightnessPercentage < 0f) {
+                                        val lp = activity.window.attributes
+                                        if (lp.screenBrightness < 0f) {
+                                            Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+                                        } else lp.screenBrightness
+                                    } else brightnessPercentage
+                                    val nextBright = (currentBright - dragAmount * sensitivity).coerceIn(0.01f, 1f)
                                     val lp = activity.window.attributes
-                                    if (lp.screenBrightness < 0f) {
-                                        Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
-                                    } else lp.screenBrightness
-                                } else brightnessPercentage
-                                val nextBright = (currentBright - dragAmount * sensitivity).coerceIn(0.01f, 1f)
-                                val lp = activity.window.attributes
-                                lp.screenBrightness = nextBright
-                                activity.window.attributes = lp
-                                brightnessPercentage = nextBright
-                            }
+                                    lp.screenBrightness = nextBright
+                                    activity.window.attributes = lp
+                                    brightnessPercentage = nextBright
+                                }
 
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(1000)
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(1000)
+                                    showBrightnessHud = false
+                                }
+                            }
+                        )
+                    }
+            )
+
+            // Right edge: volume edge drag gesture (System Volume via AudioManager, systemGestureExclusion prevents OS gesture conflict)
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp)
+                    .width(52.dp)
+                    .systemGestureExclusion()
+                    .edgeGestureLock { onEdgeGesture(it) }
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                // Start from the level in use: the hardware keys may have changed it
+                                volumePercentage = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() /
+                                    audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                showVolumeHud = true
                                 showBrightnessHud = false
-                            }
-                        }
-                    )
-                }
-        )
+                            },
+                            onDragEnd = {
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(800)
+                                    showVolumeHud = false
+                                }
+                            },
+                            onDragCancel = {
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(800)
+                                    showVolumeHud = false
+                                }
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                val sensitivity = 0.003f
+                                val baseVolume = if (volumePercentage in 0f..1f) volumePercentage else (curVol.toFloat() / maxVol)
+                                val nextVol = (baseVolume - dragAmount * sensitivity).coerceIn(0f, 1f)
+                                volumePercentage = nextVol
 
-        // Right edge: volume edge drag gesture (System Volume via AudioManager, systemGestureExclusion prevents OS gesture conflict)
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp)
-                .width(52.dp)
-                .systemGestureExclusion()
-                .edgeGestureLock { onEdgeGesture(it) }
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            // Start from the level in use: the hardware keys may have changed it
-                            volumePercentage = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() /
-                                audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                            showVolumeHud = true
-                            showBrightnessHud = false
-                        },
-                        onDragEnd = {
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(800)
-                                showVolumeHud = false
-                            }
-                        },
-                        onDragCancel = {
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(800)
-                                showVolumeHud = false
-                            }
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                            val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                            val sensitivity = 0.003f
-                            val baseVolume = if (volumePercentage in 0f..1f) volumePercentage else (curVol.toFloat() / maxVol)
-                            val nextVol = (baseVolume - dragAmount * sensitivity).coerceIn(0f, 1f)
-                            volumePercentage = nextVol
+                                val targetVol = kotlin.math.round(nextVol * maxVol).toInt().coerceIn(0, maxVol)
+                                if (targetVol != curVol) {
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                    // Turning a muted video down must not unmute it
+                                    if (targetVol == 0) onMuteChange(true) else if (targetVol > curVol) onMuteChange(false)
+                                }
 
-                            val targetVol = kotlin.math.round(nextVol * maxVol).toInt().coerceIn(0, maxVol)
-                            if (targetVol != curVol) {
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                                // Turning a muted video down must not unmute it
-                                if (targetVol == 0) onMuteChange(true) else if (targetVol > curVol) onMuteChange(false)
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(1000)
+                                    showVolumeHud = false
+                                }
                             }
-
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(1000)
-                                showVolumeHud = false
-                            }
-                        }
-                    )
-                }
-        )
+                        )
+                    }
+            )
+        }
 
         // Auto-track watched using active playback time, loop completion, or 30% progress
         LaunchedEffect(isActive, post.id) {
