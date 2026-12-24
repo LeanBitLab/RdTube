@@ -58,6 +58,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -116,6 +119,12 @@ fun SearchPage(
     onLoadMoreSubreddits: () -> Unit = {},
     isSubredditSearching: Boolean = false,
     isSubredditSearchingMore: Boolean = false,
+    /** Whether the search has another page; without one the "Load More" button is hidden. */
+    hasMoreSubreddits: Boolean = false,
+    hasMoreVideos: Boolean = false,
+    /** Set when the search failed, so that it is not shown as "nothing found". */
+    subredditSearchError: String? = null,
+    videoSearchError: String? = null,
     videoSearchResults: List<RedditPost>,
     isVideoSearching: Boolean,
     onLoadMoreVideos: () -> Unit = {},
@@ -134,21 +143,24 @@ fun SearchPage(
     val hapticFeedback = LocalHapticFeedback.current
     val sharedPreferences = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, Context.MODE_PRIVATE) }
     
-    var activeSubredditFilter by remember(currentSubreddit) { mutableStateOf(currentSubreddit) }
+    var activeSubredditFilter by rememberSaveable { mutableStateOf(currentSubreddit) }
     var selectedTab by rememberSaveable { mutableStateOf(if (currentSubreddit != null) SearchTab.VIDEOS else SearchTab.SUBREDDITS) }
     var selectedVideoFilter by rememberSaveable { mutableStateOf(SearchVideoFilter.RELEVANCE) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
 
+    // Only when the subreddit changes: returning to this page keeps the filter and tab the user picked
+    var appliedSubreddit by rememberSaveable { mutableStateOf(currentSubreddit) }
     LaunchedEffect(currentSubreddit) {
-        if (currentSubreddit != null) {
+        if (currentSubreddit != appliedSubreddit) {
+            appliedSubreddit = currentSubreddit
             activeSubredditFilter = currentSubreddit
-            selectedTab = SearchTab.VIDEOS
+            if (currentSubreddit != null) selectedTab = SearchTab.VIDEOS
         }
     }
 
     var recentSearches by remember {
         mutableStateOf(
-            sharedPreferences.getStringSet("search_history", emptySet())?.toList() ?: emptyList()
+            readSearchHistory(sharedPreferences)
         )
     }
 
@@ -180,6 +192,10 @@ fun SearchPage(
             } else {
                 onVideoSearchQuery(searchQuery, selectedVideoFilter.sortParam, false, activeSubredditFilter)
             }
+        } else {
+            // An empty box shows the suggestions on both tabs, however it was emptied
+            onSearchQuery("", true)
+            onVideoSearchQuery("", selectedVideoFilter.sortParam, true, activeSubredditFilter)
         }
     }
 
@@ -188,7 +204,7 @@ fun SearchPage(
         if (clean.isNotBlank()) {
             val updated = (listOf(clean) + recentSearches.filterNot { it.equals(clean, ignoreCase = true) }).take(10)
             recentSearches = updated
-            sharedPreferences.edit().putStringSet("search_history", updated.toSet()).apply()
+            writeSearchHistory(sharedPreferences, updated)
         }
     }
 
@@ -196,7 +212,7 @@ fun SearchPage(
         val clean = query.trim().lowercase().removePrefix("r/")
         val updated = recentSearches.filterNot { it.equals(clean, ignoreCase = true) }
         recentSearches = updated
-        sharedPreferences.edit().putStringSet("search_history", updated.toSet()).apply()
+        writeSearchHistory(sharedPreferences, updated)
     }
 
     val handleSelectSubreddit: (String) -> Unit = { sub ->
@@ -207,9 +223,11 @@ fun SearchPage(
         onSubredditSelect(clean)
     }
 
-    val cleanQuery = searchQuery.trim().lowercase().removePrefix("r/")
+    val cleanQuery = searchQuery.trim().lowercase().removePrefix("/").removePrefix("r/")
+    // Subreddit names have no spaces, the search text keeps them
+    val typedSubreddit = typedSubredditName(searchQuery)
     val displaySubList = if (cleanQuery.isNotBlank()) {
-        (listOf(cleanQuery) + searchResults).filter { it.isNotBlank() }.distinct()
+        (listOf(typedSubreddit) + searchResults).filter { it.isNotBlank() }.distinctBy { it.lowercase() }
     } else {
         POPULAR_SUBREDDITS.filter { !currentSubscribed.contains(it.lowercase()) }
     }
@@ -470,12 +488,14 @@ fun SearchPage(
                 SearchTab.entries.forEach { tab ->
                     val isSelected = selectedTab == tab
                     Surface(
+                        selected = isSelected,
                         onClick = { selectedTab = tab },
                         shape = RoundedCornerShape(11.dp),
                         color = if (isSelected) Color.White else Color.Transparent,
                         modifier = Modifier.weight(1f)
                             .then(if (isSelected) Modifier.focusRequester(tabFocus) else Modifier)
                             .focusRing(11.dp).darkRingWhenFocused(isSelected, 11.dp)
+                            .semantics { role = Role.Tab }
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 7.dp),
@@ -548,7 +568,7 @@ fun SearchPage(
                                             hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                             focusField()
                                             recentSearches = emptyList()
-                                            sharedPreferences.edit().remove("search_history").apply()
+                                            writeSearchHistory(sharedPreferences, emptyList())
                                         }
                                     )
                                 }
@@ -639,7 +659,7 @@ fun SearchPage(
 
                         items(displaySubList, key = { sub -> sub }) { sub ->
                             val isSubbed = currentSubscribed.contains(sub.lowercase())
-                            val isExactTyped = cleanQuery.isNotBlank() && sub.equals(cleanQuery, ignoreCase = true)
+                            val isExactTyped = cleanQuery.isNotBlank() && sub.equals(typedSubreddit, ignoreCase = true)
 
                             Surface(
                                 modifier = Modifier
@@ -739,7 +759,8 @@ fun SearchPage(
                                         .padding(vertical = 4.dp)
                                 ) {
                                     Text(
-                                        text = "No other communities found for \"$cleanQuery\". You can still ${if (fieldFocus != null) "select" else "tap"} r/$cleanQuery above to browse it directly.",
+                                        text = subredditSearchError ?: "No other communities found for \"$cleanQuery\"." +
+                                            if (typedSubreddit.isEmpty()) "" else " You can still ${if (fieldFocus != null) "select" else "tap"} r/$typedSubreddit above to browse it directly.",
                                         color = TextMuted,
                                         fontSize = 12.sp,
                                         modifier = Modifier.padding(14.dp)
@@ -748,7 +769,7 @@ fun SearchPage(
                             }
                         }
 
-                        if (cleanQuery.isNotBlank() && (displaySubList.size >= 8 || isSubredditSearchingMore)) {
+                        if (cleanQuery.isNotBlank() && ((hasMoreSubreddits && searchResults.isNotEmpty()) || isSubredditSearchingMore)) {
                             item {
                                 Column(
                                     modifier = Modifier
@@ -856,7 +877,7 @@ fun SearchPage(
                                                     hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                                     focusField()
                                                     recentSearches = emptyList()
-                                                    sharedPreferences.edit().remove("search_history").apply()
+                                                    writeSearchHistory(sharedPreferences, emptyList())
                                                 }
                                             )
                                         }
@@ -1004,7 +1025,7 @@ fun SearchPage(
                                                 else if (activeSubredditFilter != null)
                                                     "Type any keyword above to find playable video clips in r/$activeSubredditFilter."
                                                 else
-                                                    "Type any keyword below to find playable video clips Reddit-wide.",
+                                                    "Type any keyword above to find playable video clips Reddit-wide.",
                                                 color = TextMuted,
                                                 fontSize = 12.sp,
                                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -1053,16 +1074,33 @@ fun SearchPage(
                                             Icon(Icons.Default.SearchOff, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(24.dp))
                                         }
                                         Spacer(Modifier.height(12.dp))
-                                        Text("No Videos Found", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                                        Text(if (videoSearchError != null) "Search Failed" else "No Videos Found", color = TextPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                         Spacer(Modifier.height(6.dp))
                                         Text(
-                                            text = "No playable video posts matched \"$searchQuery\". Try different keywords or switch filters.",
+                                            text = videoSearchError ?: if (hasMoreVideos) "No playable videos in the first results for \"$searchQuery\". There are more to look through."
+                                                else "No playable video posts matched \"$searchQuery\". Try different keywords or switch filters.",
                                             color = TextMuted,
                                             fontSize = 12.sp,
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                             lineHeight = 16.sp
                                         )
                                         Spacer(Modifier.height(16.dp))
+                                        if (videoSearchError != null || hasMoreVideos) {
+                                            Button(
+                                                onClick = {
+                                                    focusField()
+                                                    if (videoSearchError != null) onVideoSearchQuery(searchQuery, selectedVideoFilter.sortParam, true, activeSubredditFilter)
+                                                    else onLoadMoreVideos()
+                                                },
+                                                enabled = !isVideoSearchingMore,
+                                                colors = ButtonDefaults.buttonColors(containerColor = SearchButtonBg, contentColor = Color.White),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.focusRing(10.dp)
+                                            ) {
+                                                Text(if (videoSearchError != null) "Try Again" else if (isVideoSearchingMore) "Searching..." else "Search Further", fontSize = 12.5.sp)
+                                            }
+                                            Spacer(Modifier.height(8.dp))
+                                        }
                                         Button(
                                             onClick = {
                                                 focusField()
@@ -1126,7 +1164,7 @@ fun SearchPage(
                                     )
                                 }
 
-                                if (cleanQuery.isNotBlank() && (videoSearchResults.size >= 8 || isVideoSearchingMore)) {
+                                if (cleanQuery.isNotBlank() && (hasMoreVideos || isVideoSearchingMore)) {
                                     item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
                                         Column(
                                             modifier = Modifier
@@ -1182,3 +1220,22 @@ fun SearchPage(
             }
         }
     }
+
+private const val KEY_SEARCH_HISTORY = "search_history_list"
+
+/** Newest first. Older versions kept a string set, which loses the order; it is read once. */
+internal fun readSearchHistory(prefs: android.content.SharedPreferences): List<String> {
+    val saved = prefs.getString(KEY_SEARCH_HISTORY, null)
+        ?: return prefs.getStringSet("search_history", emptySet()).orEmpty().toList()
+    val array = org.json.JSONArray(saved)
+    return List(array.length()) { array.getString(it) }
+}
+
+internal fun writeSearchHistory(prefs: android.content.SharedPreferences, searches: List<String>) {
+    prefs.edit().putString(KEY_SEARCH_HISTORY, org.json.JSONArray(searches).toString()).remove("search_history").apply()
+}
+
+/** The subreddit a typed text stands for ("/r/Aww" -> "aww"), or "" when it cannot be a subreddit name. */
+internal fun typedSubredditName(text: String): String =
+    text.lowercase().filterNot { it.isWhitespace() }.removePrefix("/").removePrefix("r/").removeSuffix("/")
+        .takeIf { Regex("[a-z0-9_+]*[a-z0-9_]").matches(it) }.orEmpty()

@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 
@@ -32,7 +33,8 @@ import java.util.concurrent.ConcurrentHashMap
 sealed interface MainScreenUiState {
     data object Loading : MainScreenUiState
     data class Error(val throwable: RedditError) : MainScreenUiState
-    data class Success(val data: List<RedditPost>, val isLoadingMore: Boolean = false) : MainScreenUiState
+    /** [loadId] grows with every fresh load from the network; 0 for a cached list. Load-more and hiding keep it. */
+    data class Success(val data: List<RedditPost>, val isLoadingMore: Boolean = false, val loadId: Long = 0) : MainScreenUiState
 }
 
 // sort options for Reddit feed
@@ -78,6 +80,8 @@ class MainScreenViewModel(
         private set
     var subscribedQuery = ""
         private set
+    /** Set when a subreddit is picked in the player, so that Home shows Explore when it returns. */
+    var exploreRequested = false
 
     var currentSort: SortOption by mutableStateOf(SortOption.HOT)
         private set
@@ -169,6 +173,10 @@ class MainScreenViewModel(
     private val _watchedHistoryFlow = MutableStateFlow<List<RedditPost>>(getWatchedPosts())
     val watchedHistoryFlow: StateFlow<List<RedditPost>> = _watchedHistoryFlow.asStateFlow()
 
+    // Persistence: snapshot on Main (cheap), serialize up to 1000 posts to JSON off Main.
+    // A single-threaded dispatcher keeps writes in call order. Declared before the init blocks, which already save.
+    private val persistDispatcher = backgroundDispatcher.limitedParallelism(1)
+
     init {
         // trim to cap on load and prune any orphaned post/title entries
         if (watchedOrder.size > WATCHED_CAP) {
@@ -235,10 +243,6 @@ class MainScreenViewModel(
 
     fun getLikedPosts(): List<RedditPost> = likedOrder.asReversed().mapNotNull { likedPostsMap[it] }
 
-    // Persistence: snapshot on Main (cheap), serialize up to 1000 posts to JSON off Main.
-    // A single-threaded dispatcher keeps writes in call order.
-    private val persistDispatcher = backgroundDispatcher.limitedParallelism(1)
-
     private fun saveLiked() {
         val ids = likedIdsSet.toSet()
         val order = likedOrder.toList()
@@ -266,11 +270,17 @@ class MainScreenViewModel(
 
     private var searchJob: Job? = null
     private val searchCache = lruMap<String, PagedSubredditCache>(SEARCH_CACHE_MAX)
-    private var subredditSearchAfter: String? = null
+    // Next-page cursors: null when there are no more pages
+    private val _subredditSearchAfter = MutableStateFlow<String?>(null)
+    val subredditSearchCursor: StateFlow<String?> = _subredditSearchAfter.asStateFlow()
+    private var subredditSearchAfter: String? by _subredditSearchAfter::value
+    private val _subredditSearchError = MutableStateFlow<String?>(null)
+    val subredditSearchError: StateFlow<String?> = _subredditSearchError.asStateFlow()
     private var currentSubredditSearchQuery: String = ""
 
     fun searchSubreddits(query: String, immediate: Boolean = false) {
         resetLoadMore("search_subreddits")
+        _subredditSearchError.value = null
         _isSubredditSearchingMore.value = false
         val trimmed = query.trim().lowercase().removePrefix("r/")
         if (trimmed.length < 2) { 
@@ -308,6 +318,8 @@ class MainScreenViewModel(
             } catch (e: Exception) {
                 showError(e)
                 _searchResults.value = emptyList()
+                subredditSearchAfter = null
+                _subredditSearchError.value = e.message ?: "Search failed."
             } finally {
                 if (isActive) _isSubredditSearching.value = false
             }
@@ -342,13 +354,19 @@ class MainScreenViewModel(
 
     private var videoSearchJob: Job? = null
     private val videoSearchCache = lruMap<String, PagedVideoCache>(SEARCH_CACHE_MAX)
-    private var videoSearchAfter: String? = null
+    private val _videoSearchAfter = MutableStateFlow<String?>(null)
+    val videoSearchCursor: StateFlow<String?> = _videoSearchAfter.asStateFlow()
+    private var videoSearchAfter: String? by _videoSearchAfter::value
+    private val _videoSearchError = MutableStateFlow<String?>(null)
+    val videoSearchError: StateFlow<String?> = _videoSearchError.asStateFlow()
     private var currentVideoSearchQuery: String = ""
     private var currentVideoSearchSort: String = "relevance"
     private var currentVideoSearchSubreddit: String? = null
+    private var currentVideoSearchMode: String = ""
 
     fun searchVideos(query: String, sort: String = "relevance", immediate: Boolean = false, subreddit: String? = null) {
         resetLoadMore("search_videos")
+        _videoSearchError.value = null
         _isVideoSearchingMore.value = false
         val trimmed = query.trim()
         val cleanSub = subreddit?.trim()?.removePrefix("r/")?.takeIf { it.isNotEmpty() }
@@ -363,6 +381,7 @@ class MainScreenViewModel(
         currentVideoSearchQuery = trimmed
         currentVideoSearchSort = sort
         currentVideoSearchSubreddit = cleanSub
+        currentVideoSearchMode = mediaModeSuffix()
 
         val cacheKey = (if (cleanSub != null) "$cleanSub:$trimmed:$sort" else "$trimmed:$sort") + mediaModeSuffix()
         val cached = videoSearchCache[cacheKey]
@@ -391,6 +410,8 @@ class MainScreenViewModel(
             } catch (e: Exception) {
                 showError(e)
                 _videoSearchResults.value = emptyList()
+                videoSearchAfter = null
+                _videoSearchError.value = e.message ?: "Search failed."
             } finally {
                 if (isActive) _isVideoSearching.value = false
             }
@@ -403,7 +424,9 @@ class MainScreenViewModel(
         val sub = currentVideoSearchSubreddit
         val currentList = _videoSearchResults.value
         val after = videoSearchAfter ?: return  // no more pages
-        if (query.length < 2 || _isVideoSearchingMore.value || _isVideoSearching.value || currentList.isEmpty()) return
+        if (query.length < 2 || _isVideoSearchingMore.value || _isVideoSearching.value) return
+        // The content settings changed since the search: start over instead of mixing both
+        if (currentVideoSearchMode != mediaModeSuffix()) return searchVideos(query, sort, immediate = true, subreddit = sub)
 
         val cacheKey = (if (sub != null) "$sub:$query:$sort" else "$query:$sort") + mediaModeSuffix()
 
@@ -556,14 +579,34 @@ class MainScreenViewModel(
     // Cursors as they were when a feed was cached: the repository only holds those of the last loaded feed
     private val feedCursors = lruMap<String, Map<String, String?>>(SEARCH_CACHE_MAX)
 
-    fun refreshExplore(query: String = exploreQuery, forceRefresh: Boolean = false) {
+    /** Id of the newest network load of any feed, see [MainScreenUiState.Success.loadId]. */
+    var lastLoadId = 0L
+        private set
+
+    /** Every post of a feed's first page is already watched: look on the next pages, a few requests at most. */
+    private suspend fun fetchUnseen(query: String, sort: String, feed: String): List<RedditPost> {
+        repeat(2) {
+            val cursors = dataRepository.getAfterMap(feed)
+            if (cursors.values.all { it == null }) return emptyList()
+            val page = dataRepository.fetchMoreVideos(query, cursors, sort, feed).first()
+            dataRepository.saveAfterMap(page.afterMap, feed)
+            // No post and no cursor moved: the page failed to load, which is not "everything watched"
+            if (page.posts.isEmpty() && page.afterMap == cursors) throw RedditError.NetworkError("Could not load more videos. Check your connection.")
+            val unseen = page.posts.filter { !isHidden(it.id) }.distinctBy { it.id }
+            if (unseen.isNotEmpty()) return unseen
+        }
+        return emptyList()
+    }
+
+    /** Returns the load, so that a caller can wait for its end. */
+    fun refreshExplore(query: String = exploreQuery, forceRefresh: Boolean = false): Job {
         if (query != exploreQuery) {
             setSubredditSearchActive(false)
         }
         exploreQuery = query
         exploreJob?.cancel()
         resetLoadMore("explore")
-        exploreJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             val sortVal = currentSort.value
             val keySort = sortVal + mediaModeSuffix()
             val cacheKey = "explore_${query}_$keySort"
@@ -584,16 +627,19 @@ class MainScreenViewModel(
             try {
                 dataRepository.fetchRedditVideos(query, sortVal, "explore").collect { posts ->
                     val filtered = posts.filter { !isHidden(it.id) }.distinctBy { it.id }
+                        .ifEmpty { fetchUnseen(query, sortVal, "explore") }
+                    // A page asked for from the cached list belongs to the old cursors
+                    resetLoadMore("explore")
                     if (filtered.isNotEmpty()) {
                         memoryFeedCache[cacheKey] = filtered
                         feedCursors[cacheKey] = dataRepository.getAfterMap("explore")
                         lastExploreRefreshTime[cacheKey] = System.currentTimeMillis()
-                        _exploreState.value = MainScreenUiState.Success(filtered)
+                        _exploreState.value = MainScreenUiState.Success(filtered, loadId = ++lastLoadId)
                         saveExploreCache(query, keySort, filtered)
-                    } else if (cached.isNotEmpty()) {
-                        _exploreState.value = MainScreenUiState.Success(cached)
-                    } else {
-                        _exploreState.value = MainScreenUiState.Error(RedditError.NoVideosFound(query))
+                    } else if (_exploreState.value !is MainScreenUiState.Success) { // the cached list, if any, stays as it is now
+                        _exploreState.value = MainScreenUiState.Error(
+                            RedditError.Unknown("You have watched everything found here. Try another sort or subreddit.")
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -610,13 +656,16 @@ class MainScreenViewModel(
                 }
             }
         }
+        exploreJob = job
+        return job
     }
 
-    fun refreshSubscribed(query: String, forceRefresh: Boolean = false) {
+    /** Returns the load, so that a caller can wait for its end. */
+    fun refreshSubscribed(query: String, forceRefresh: Boolean = false): Job {
         subscribedQuery = query
         subscribedJob?.cancel()
         resetLoadMore("subscribed")
-        subscribedJob = viewModelScope.launch {
+        val job = viewModelScope.launch {
             if (query.isEmpty()) {
                 _subscribedState.value = MainScreenUiState.Error(RedditError.Unknown("No subscribed subreddits. Use the search icon to add subreddits."))
                 return@launch
@@ -641,16 +690,19 @@ class MainScreenViewModel(
             try {
                 dataRepository.fetchRedditVideos(query, sortVal, "subscribed").collect { posts ->
                     val filtered = posts.filter { !isHidden(it.id) }.distinctBy { it.id }
+                        .ifEmpty { fetchUnseen(query, sortVal, "subscribed") }
+                    // A page asked for from the cached list belongs to the old cursors
+                    resetLoadMore("subscribed")
                     if (filtered.isNotEmpty()) {
                         memoryFeedCache[cacheKey] = filtered
                         feedCursors[cacheKey] = dataRepository.getAfterMap("subscribed")
                         lastSubscribedRefreshTime[cacheKey] = System.currentTimeMillis()
-                        _subscribedState.value = MainScreenUiState.Success(filtered)
+                        _subscribedState.value = MainScreenUiState.Success(filtered, loadId = ++lastLoadId)
                         saveSubscribedCache(query, keySort, filtered)
-                    } else if (cached.isNotEmpty()) {
-                        _subscribedState.value = MainScreenUiState.Success(cached)
-                    } else {
-                        _subscribedState.value = MainScreenUiState.Error(RedditError.NoVideosFound(query))
+                    } else if (_subscribedState.value !is MainScreenUiState.Success) { // the cached list, if any, stays as it is now
+                        _subscribedState.value = MainScreenUiState.Error(
+                            RedditError.Unknown("You have watched everything found here. Try another sort or subreddit.")
+                        )
                     }
                 }
             } catch (e: CancellationException) {
@@ -667,6 +719,8 @@ class MainScreenViewModel(
                 }
             }
         }
+        subscribedJob = job
+        return job
     }
 
     fun loadMore(isExplore: Boolean) {
@@ -698,7 +752,7 @@ class MainScreenViewModel(
                     val newPosts = result.posts
                         .filter { it.id !in existingIds && !isHidden(it.id) }
                         .distinctBy { it.id }
-                    setLive(MainScreenUiState.Success(live.data + newPosts, isLoadingMore = false))
+                    setLive(live.copy(data = live.data + newPosts, isLoadingMore = false))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -780,8 +834,9 @@ class MainScreenViewModel(
         return dataRepository.fetchPostComments(subreddit, postId)
     }
 
-    /** Feeds parsed under another media mode hold other posts, so their caches are kept apart. */
-    private fun mediaModeSuffix() = com.lean.reddittube.data.MediaMode.cacheSuffix(com.lean.reddittube.data.MediaMode.get(dataRepository.getContext()))
+    /** Feeds parsed under another media mode or content setting hold other posts, so their caches are kept apart. */
+    private fun mediaModeSuffix() = com.lean.reddittube.data.MediaMode.cacheSuffix(com.lean.reddittube.data.MediaMode.get(dataRepository.getContext())) +
+        (if (prefs.getBoolean("pref_unrestricted_nsfw", true)) "" else "_sfw")
 
     private fun saveExploreCache(query: String, sort: String, posts: List<RedditPost>) =
         saveFeedCache("explore_cache_${query}_$sort", posts)

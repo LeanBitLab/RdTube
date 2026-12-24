@@ -45,7 +45,9 @@ class MainActivity : ComponentActivity() {
         }
 
         // A recreated activity replays the old callback intent, whose one-time code is already used
-        if (savedInstanceState == null) handleIntent(intent)
+        // and reopening from Recents replays the link that first started the app
+        val fromRecents = intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0
+        if (savedInstanceState == null && !fromRecents) handleIntent(intent)
 
         setContent {
             RdTubeTheme(darkTheme = true, dynamicColor = false) {
@@ -104,6 +106,11 @@ class MainActivity : ComponentActivity() {
         val token = RedditOAuthHelper.getRefreshToken(this)
         if (token == null) {
             Toast.makeText(this, "Log in to Reddit in RdTube first, then scan again", Toast.LENGTH_LONG).show()
+            return
+        }
+        // The TV renews the login with the built-in Client ID, which Reddit refuses for a login made with another one
+        if (RedditOAuthHelper.getClientId(this) != RedditOAuthHelper.DEFAULT_CLIENT_ID) {
+            Toast.makeText(this, "Pairing needs a login without a custom Client ID. Turn off Overrides, log in again, then scan again.", Toast.LENGTH_LONG).show()
             return
         }
         android.app.AlertDialog.Builder(this)

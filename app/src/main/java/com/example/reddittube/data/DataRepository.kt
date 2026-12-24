@@ -246,12 +246,14 @@ class DefaultDataRepository(
 
     override fun fetchPostComments(subreddit: String, postId: String): Flow<List<RedditComment>> = flow {
         val token = RedditOAuthHelper.getOrFetchAccessToken(context)
-        if (token == null) { emit(emptyList()); return@flow }
+        // A failure is not "no comments": the caller must be able to tell them apart
+        val failed = "Could not load the comments. Check your connection."
+        if (token == null) throw RedditError.NetworkError(failed)
         val comments = mutableListOf<RedditComment>()
         try {
             val url = "https://oauth.reddit.com/r/$subreddit/comments/$postId.json?limit=100&sort=top&raw_json=1"
-            val raw = performRawRequest(url, token, timeout = 10000)
-            if (raw != null) {
+            val raw = performRawRequest(url, token, timeout = 10000) ?: throw RedditError.NetworkError(failed)
+            run {
                 val jsonArray = org.json.JSONArray(raw)
                 if (jsonArray.length() > 1) {
                     val commentListing = jsonArray.getJSONObject(1)
@@ -281,8 +283,13 @@ class DefaultDataRepository(
                 }
             }
             comments.sortByDescending { it.score }
+        } catch (e: RedditError) {
+            throw e
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("RedditRepository", "fetchPostComments error: ${e.message}")
+            throw RedditError.NetworkError(failed, e)
         }
         emit(comments)
     }.flowOn(Dispatchers.IO)
@@ -660,7 +667,7 @@ class DefaultDataRepository(
 
         val thumb = when {
             // A still image's full-size preview can exceed the thumbnail size cap
-            imageUrl.isNotEmpty() -> pickPreviewUrl(previewObj, 640) ?: ""
+            imageUrl.isNotEmpty() -> pickPreviewUrl(previewObj, 640) ?: fallbackThumb.takeIf { it.startsWith("http") } ?: ""
             previewSource.startsWith("http") -> previewSource
             fallbackThumb.startsWith("http") && fallbackThumb != "nsfw" && fallbackThumb != "default" && fallbackThumb != "spoiler" -> fallbackThumb
             else -> ""

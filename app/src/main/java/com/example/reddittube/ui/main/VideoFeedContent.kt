@@ -145,12 +145,7 @@ fun VideoFeedContent(
         }
     }
 
-    val prefetchStr = remember { sharedPreferences.getString("pref_prefetch_depth", "Balanced (10)") ?: "Balanced (10)" }
-    val prefetchThreshold = when {
-        prefetchStr.contains("5") -> 3
-        prefetchStr.contains("20") -> 10
-        else -> 5
-    }
+    val prefetchThreshold = remember { prefetchDistance(context) }
 
     // trigger loadMore when user approaches end of feed
     val currentPage by remember { derivedStateOf { pagerState.currentPage } }
@@ -265,5 +260,16 @@ fun VideoFeedContent(
                 }
             }
         }
+    }
+}
+
+/** How many posts before the end the next page is requested, from the "prefetch depth" setting. */
+internal fun prefetchDistance(context: android.content.Context): Int {
+    val depth = context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, android.content.Context.MODE_PRIVATE)
+        .getString("pref_prefetch_depth", null).orEmpty()
+    return when {
+        depth.contains("5") -> 3
+        depth.contains("20") -> 10
+        else -> 5
     }
 }

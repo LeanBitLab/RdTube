@@ -169,6 +169,13 @@ class MediaModeParseTest {
         assertEquals("", post.videoUrl)
     }
 
+    @Test fun `an image without a preview shows Reddit's small thumbnail`() {
+        fun thumb(value: String) = repo(MediaMode.ALL).parseRedditPost(JSONObject("""{"id":"i2","title":"pic","subreddit":"pics",
+            "post_hint":"image","url":"https://i.redd.it/big.jpg","media":null,"thumbnail":"$value"}"""))?.thumbnailUrl
+        assertEquals("https://b.thumbs.redditmedia.com/t.jpg", thumb("https://b.thumbs.redditmedia.com/t.jpg"))
+        assertEquals("", thumb("nsfw"))
+    }
+
     @Test fun `gifs are kept by default and dropped in Videos mode`() {
         assertEquals("https://i.imgur.com/abc1234.mp4", repo(null).parseRedditPost(JSONObject(gif))?.videoUrl)
         assertEquals(true, repo(MediaMode.GIFS).parseRedditPost(JSONObject(gif))?.isGif)

@@ -7,14 +7,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -23,6 +25,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +38,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,6 +51,7 @@ import com.lean.reddittube.ui.main.components.CommentsBottomSheet
 import com.lean.reddittube.ui.main.components.SearchBottomSheet
 import com.lean.reddittube.ui.main.components.SectionLoadingIndicator
 import com.lean.reddittube.ui.main.components.SupportDialog
+import com.lean.reddittube.ui.main.components.focusRing
 import com.lean.reddittube.ui.main.components.shouldShowSupportDialog
 import com.lean.reddittube.ui.main.components.SortBottomSheet
 import com.lean.reddittube.ui.main.components.ThumbnailImage
@@ -111,11 +116,16 @@ fun HomeScreen(
         bottomBarVisible = true
     }
 
+    // Refreshes what is on screen, which may be a single subreddit opened from the feed
+    fun refreshSubscribedFeed() = viewModel.refreshSubscribed(
+        viewModel.subscribedQuery.ifEmpty { subscribedSubreddits.sorted().joinToString("+") }, forceRefresh = true
+    )
+
     fun refreshCurrentFeed() {
         if (horizontalPagerState.currentPage == 0) {
             viewModel.refreshExplore(forceRefresh = true)
         } else if (horizontalPagerState.currentPage == 1) {
-            viewModel.refreshSubscribed(subscribedSubreddits.sorted().joinToString("+"), forceRefresh = true)
+            refreshSubscribedFeed()
         }
     }
 
@@ -124,11 +134,17 @@ fun HomeScreen(
     val isCustomExplore = viewModel.exploreQuery != defaultExploreQuery
     val isCustomSubscribed = viewModel.subscribedQuery.isNotEmpty() && viewModel.subscribedQuery != defaultSubscribedQuery
 
-    val tabBackStack = remember { mutableStateListOf<Int>() }
-    var originPageBeforeExplore by remember { mutableStateOf<Int?>(null) }
+    // Saveable: this screen is disposed while the player is open
+    val tabBackStack = rememberSaveable(saver = listSaver<androidx.compose.runtime.snapshots.SnapshotStateList<Int>, Int>(save = { it.toList() }, restore = { it.toMutableStateList() })) { mutableStateListOf<Int>() }
+    var originPageBeforeExplore by rememberSaveable { mutableStateOf<Int?>(null) }
+    var handledExploreQuery by rememberSaveable { mutableStateOf(defaultExploreQuery) }
 
     LaunchedEffect(viewModel.exploreQuery) {
-        if (viewModel.exploreQuery != defaultExploreQuery && horizontalPagerState.currentPage != 0) {
+        // Coming back from the player is no reason to leave the tab, unless a subreddit was picked there
+        val isNewRequest = viewModel.exploreRequested || viewModel.exploreQuery != handledExploreQuery
+        viewModel.exploreRequested = false
+        handledExploreQuery = viewModel.exploreQuery
+        if (isNewRequest && viewModel.exploreQuery != defaultExploreQuery && horizontalPagerState.currentPage != 0) {
             if (originPageBeforeExplore == null) {
                 originPageBeforeExplore = horizontalPagerState.currentPage
             }
@@ -185,6 +201,7 @@ fun HomeScreen(
         ) { pageIndex ->
             when (pageIndex) {
                 0 -> BrowseGrid(
+                    feedKey = "${viewModel.exploreQuery}_${viewModel.currentSort}",
                     uiState = exploreState,
                     likedIds = likedIds,
                     onLike = viewModel::toggleLike,
@@ -204,6 +221,7 @@ fun HomeScreen(
                     isLoadingMore = (exploreState as? MainScreenUiState.Success)?.isLoadingMore ?: false
                 )
                 1 -> BrowseGrid(
+                    feedKey = "${viewModel.subscribedQuery}_${viewModel.currentSort}",
                     uiState = subscribedState,
                     likedIds = likedIds,
                     onLike = viewModel::toggleLike,
@@ -213,12 +231,14 @@ fun HomeScreen(
                     },
                     onCommentClick = { post -> activeCommentPost = post },
                     onLoadMore = { viewModel.loadMore(false) },
-                    onRefresh = { viewModel.refreshSubscribed(subscribedSubreddits.sorted().joinToString("+"), forceRefresh = true) },
+                    onRefresh = { refreshSubscribedFeed() },
                     onRemoveVideo = viewModel::hidePost,
                     onScrollDirection = { bottomBarVisible = !it },
                     isLoadingMore = (subscribedState as? MainScreenUiState.Success)?.isLoadingMore ?: false
                 )
                 2 -> SearchPage(
+                    // The pager also composes this page while a neighbour is on screen
+                    backEnabled = horizontalPagerState.currentPage == 2,
                     currentSubreddit = if (isCustomExplore) viewModel.exploreQuery else null,
                     currentSubscribed = subscribedSubreddits,
                     onSubscribeToggle = viewModel::toggleSubscription,
@@ -233,6 +253,10 @@ fun HomeScreen(
                     onLoadMoreSubreddits = { viewModel.loadMoreSubreddits() },
                     isSubredditSearching = viewModel.isSubredditSearching.collectAsStateWithLifecycle().value,
                     isSubredditSearchingMore = viewModel.isSubredditSearchingMore.collectAsStateWithLifecycle().value,
+                    hasMoreSubreddits = viewModel.subredditSearchCursor.collectAsStateWithLifecycle().value != null,
+                    hasMoreVideos = viewModel.videoSearchCursor.collectAsStateWithLifecycle().value != null,
+                    subredditSearchError = viewModel.subredditSearchError.collectAsStateWithLifecycle().value,
+                    videoSearchError = viewModel.videoSearchError.collectAsStateWithLifecycle().value,
                     videoSearchResults = viewModel.videoSearchResults.collectAsStateWithLifecycle().value,
                     isVideoSearching = viewModel.isVideoSearching.collectAsStateWithLifecycle().value,
                     onLoadMoreVideos = { viewModel.loadMoreVideos() },
@@ -501,9 +525,11 @@ private fun FloatingPillNavBar(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight()
-                            .clickable(
+                            .selectable(
+                                selected = isSelected,
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null,
+                                role = Role.Tab,
                                 onClick = {
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onTabSelected(tab)
@@ -517,7 +543,7 @@ private fun FloatingPillNavBar(
                         ) {
                             Icon(
                                 imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                                contentDescription = tab.title,
+                                contentDescription = null,
                                 tint = if (isSelected) Color.Black else TextSecondary,
                                 modifier = Modifier.size(19.dp)
                             )
@@ -540,6 +566,8 @@ private fun FloatingPillNavBar(
 // grid browse for a feed, with infinite scroll trigger
 @Composable
 private fun BrowseGrid(
+    /** The feed shown: its scroll position belongs to it alone. */
+    feedKey: String,
     uiState: MainScreenUiState,
     likedIds: Set<String>,
     onLike: (RedditPost) -> Unit,
@@ -585,7 +613,8 @@ private fun BrowseGrid(
                                             delay(1400)
                                             showRefreshingBadge = false
                                         }
-                                        totalY = 0f
+                                        // One refresh per gesture: wait until all fingers are up
+                                        while (awaitPointerEvent().changes.any { it.pressed }) Unit
                                         active = false
                                         break
                                     }
@@ -684,16 +713,19 @@ private fun BrowseGrid(
                     }
                 } else {
                     val distinctData = remember(data) { data.distinctBy { it.id } }
-                    val gridState = rememberLazyGridState()
-                    LaunchedEffect(gridState.firstVisibleItemIndex, distinctData.size, isLoadingMore) {
+                    // Another feed starts at the top
+                    val gridState = key(feedKey) { rememberLazyGridState() }
+                    val context = LocalContext.current
+                    val prefetchThreshold = remember { prefetchDistance(context) }
+                    LaunchedEffect(gridState, gridState.firstVisibleItemIndex, distinctData.size, isLoadingMore) {
                         val lastVisible = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: gridState.firstVisibleItemIndex
-                        if (distinctData.isNotEmpty() && !isLoadingMore && lastVisible >= (distinctData.size - 5).coerceAtLeast(0)) {
+                        if (distinctData.isNotEmpty() && !isLoadingMore && lastVisible >= (distinctData.size - prefetchThreshold).coerceAtLeast(0)) {
                             onLoadMore()
                         }
                     }
                     var prevIndex by remember { mutableIntStateOf(0) }
                     var prevOffset by remember { mutableIntStateOf(0) }
-                    LaunchedEffect(Unit) {
+                    LaunchedEffect(gridState) {
                         snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
                             .collect { (index, offset) ->
                                 val atTop = index == 0 && offset == 0
@@ -803,11 +835,11 @@ fun VideoCard(
     /** Long press hides the card; null for lists that cannot remove it. */
     onRemoveVideo: ((RedditPost) -> Unit)? = null
 ) {
-    val hapticFeedback = LocalHapticFeedback.current
     val coroutineScope = rememberCoroutineScope()
     var isHiding by remember { mutableStateOf(false) }
 
-    var isPressed by remember { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
     val cardScale by animateFloatAsState(
         targetValue = if (isPressed) 0.985f else 1f,
         animationSpec = spring(
@@ -828,26 +860,26 @@ fun VideoCard(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(post.id) {
-                    detectTapGestures(
-                        onPress = {
-                            isPressed = true
-                            tryAwaitRelease()
-                            isPressed = false
-                        },
-                        onLongPress = if (onRemoveVideo == null) null else { _ ->
+                .focusRing(16.dp)
+                // Not a bare gesture detector: screen readers and keyboards must be able to play and hide too
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    onClickLabel = "Play",
+                    onLongClickLabel = if (onRemoveVideo == null) null else "Hide video",
+                    onLongClick = if (onRemoveVideo == null) null else {
+                        {
                             if (!isHiding) {
-                                hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                 isHiding = true
                                 coroutineScope.launch {
                                     delay(300)
                                     onRemoveVideo(post)
                                 }
                             }
-                        },
-                        onTap = { if (!isHiding) onClick() }
-                    )
-                },
+                        }
+                    },
+                    onClick = { if (!isHiding) onClick() }
+                ),
             shape = RoundedCornerShape(16.dp),
             color = SurfaceCard,
             shadowElevation = 0.dp
@@ -979,7 +1011,7 @@ fun VideoCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onLike(post) }
+                                    .toggleable(value = isLiked, role = Role.Switch) { onLike(post) }
                                     .padding(horizontal = 4.dp, vertical = 2.dp)
                             ) {
                                 Icon(

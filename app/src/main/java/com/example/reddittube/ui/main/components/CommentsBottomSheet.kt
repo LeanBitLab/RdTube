@@ -54,10 +54,19 @@ fun CommentsBottomSheet(
     var comments by remember { mutableStateOf<List<RedditComment>?>(null) }
     var isLoading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(post.id) {
+    var error by remember { mutableStateOf<String?>(null) }
+    var attempt by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(post.id, attempt) {
         isLoading = true
-        viewModel.fetchComments(post.subreddit, post.id).collectLatest { result ->
-            comments = result
+        error = null
+        try {
+            viewModel.fetchComments(post.subreddit, post.id).collectLatest { result ->
+                comments = result
+                isLoading = false
+            }
+        } catch (e: com.lean.reddittube.data.RedditError) {
+            error = e.message
             isLoading = false
         }
     }
@@ -143,11 +152,16 @@ fun CommentsBottomSheet(
                             .padding(24.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "No comments available on this post.",
-                            color = TextMuted,
-                            fontSize = 14.sp
-                        )
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = error ?: "No comments available on this post.",
+                                color = TextMuted,
+                                fontSize = 14.sp
+                            )
+                            if (error != null) TextButton(onClick = { attempt++ }, modifier = Modifier.focusRing()) {
+                                Text("Try Again", color = TextPrimary)
+                            }
+                        }
                     }
                 } else {
                     LazyColumn(

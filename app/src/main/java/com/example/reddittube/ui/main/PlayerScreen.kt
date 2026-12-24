@@ -22,9 +22,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import com.lean.reddittube.data.RedditPost
 import com.lean.reddittube.ui.main.components.CommentsBottomSheet
+import kotlinx.coroutines.launch
 
 // full-screen player launched from the browse grid — plays the chosen video on the existing player
 @Composable
@@ -41,6 +43,8 @@ fun PlayerScreen(
     val feed = viewModel.playerFeed
 
     val tv = isTvMode(LocalContext.current)
+    // After Android ended the app in the background the player is restored without its videos
+    LaunchedEffect(Unit) { if (list.isEmpty()) onBack() }
     var activeCommentPost by remember { mutableStateOf<RedditPost?>(null) }
 
     // The live feed (explore/subscribed) only adds posts at the end, so load-more grows the pager. A refresh or a
@@ -51,16 +55,8 @@ fun PlayerScreen(
         else -> list
     }
     var posts by remember(list) { mutableStateOf((list + liveData).distinctBy { it.id }) }
-    // Pull-to-refresh is the one time the new feed replaces the opened list
-    var replaceWith by remember(list) { mutableStateOf<List<RedditPost>?>(null) }
-    val liveState = if (feed == "subscribed") subscribedState else exploreState
-    LaunchedEffect(list, liveData) {
-        val beforeRefresh = replaceWith
-        if (beforeRefresh != null && liveState is MainScreenUiState.Success && liveData != beforeRefresh) {
-            replaceWith = null
-            posts = liveData
-        } else posts = (posts + liveData).distinctBy { it.id }
-    }
+    LaunchedEffect(list, liveData) { posts = (posts + liveData).distinctBy { it.id } }
+    val scope = rememberCoroutineScope()
     val liveLoadingMore = when (feed) {
         "explore" -> (exploreState as? MainScreenUiState.Success)?.isLoadingMore ?: false
         "subscribed" -> (subscribedState as? MainScreenUiState.Success)?.isLoadingMore ?: false
@@ -80,13 +76,20 @@ fun PlayerScreen(
                 onLike = viewModel::toggleLike,
                 likedIds = likedIds,
                 // The TV home opens the feed itself, so it can switch to Explore and focus it
-                onSubredditClick = { sub -> if (tv) tvOpenSubreddit = sub else viewModel.refreshExplore(sub); onBack() },
+                onSubredditClick = { sub -> if (tv) tvOpenSubreddit = sub else { viewModel.exploreRequested = true; viewModel.refreshExplore(sub) }; onBack() },
                 onCommentClick = { activeCommentPost = it },
                 onLoadMore = { if (feed != "other") viewModel.loadMore(feed != "subscribed") },
                 onRefresh = {
-                    if (feed != "other") replaceWith = liveData
-                    if (feed == "subscribed") viewModel.refreshSubscribed(viewModel.subscribedQuery, forceRefresh = true)
-                    else viewModel.refreshExplore(forceRefresh = true)
+                    val loadedBefore = viewModel.lastLoadId
+                    val load = if (feed == "subscribed") viewModel.refreshSubscribed(viewModel.subscribedQuery, forceRefresh = true)
+                        else viewModel.refreshExplore(forceRefresh = true)
+                    // The one time the new feed replaces the opened list. The cached list is shown first and stays
+                    // if the load fails, so only a newer load id counts.
+                    if (feed != "other") scope.launch {
+                        load.join()
+                        val fresh = (if (feed == "subscribed") viewModel.subscribedState else viewModel.exploreState).value
+                        if (fresh is MainScreenUiState.Success && fresh.loadId > loadedBefore) posts = fresh.data
+                    }
                 },
                 isRefreshing = (if (feed == "subscribed") subscribedState else exploreState) is MainScreenUiState.Loading,
                 onBack = onBack

@@ -23,6 +23,8 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.collectAsState
@@ -41,6 +43,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -178,7 +185,8 @@ private fun UpdateRows(prefs: android.content.SharedPreferences) {
 @Composable
 private fun ToggleRow(prefs: android.content.SharedPreferences, key: String, default: Boolean, title: String, subtitle: String) {
     var checked by remember { mutableStateOf(prefs.getBoolean(key, default)) }
-    SettingRow(title, subtitle, null, trailing = {
+    val state = Modifier.semantics { role = Role.Switch; toggleableState = ToggleableState(checked) }
+    SettingRow(title, subtitle, null, modifier = state, trailing = {
         // The row handles OK, so the switch only shows the state
         Switch(
             checked = checked, onCheckedChange = null,
@@ -214,10 +222,10 @@ private fun ChoiceRow(title: String, subtitle: String, value: String, onCycle: (
 @Composable
 private fun SettingRow(
     title: String, subtitle: String, value: String?,
-    trailing: @Composable (() -> Unit)? = null, onClick: () -> Unit
+    trailing: @Composable (() -> Unit)? = null, modifier: Modifier = Modifier, onClick: () -> Unit
 ) {
     Row(
-        Modifier
+        modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
             .background(SurfaceRaised)
@@ -253,15 +261,27 @@ private fun AccountRows(prefs: android.content.SharedPreferences) {
         if (loggedIn) "u/${username ?: "User"}" else "Not connected"
     ) {}
     var pairing by remember { mutableStateOf(false) }
-    SettingRow("Pair with Phone", "Send the login from RdTube on your phone, no typing needed", null) { pairing = true }
+    var loginRowPressed by remember { mutableStateOf(false) }
+    SettingRow("Pair with Phone", "Send the login from RdTube on your phone, no typing needed", null) { loginRowPressed = false; pairing = true }
     if (pairing) PairingDialog(onDone = { pairing = false })
+    // The row that was pressed is gone after a login or logout: give the focus to the one in its place.
+    // Not after pairing: "Pair with Phone" is still there, and the focus must not land on "Log Out".
+    val loginRow = remember { FocusRequester() }
+    LaunchedEffect(loggedIn) {
+        if (!loginRowPressed) return@LaunchedEffect
+        loginRowPressed = false
+        withFrameNanos {}
+        loginRow.requestFocus()
+    }
     if (loggedIn) {
-        SettingRow("Log Out", "Remove this Reddit account from the app", null) {
+        SettingRow("Log Out", "Remove this Reddit account from the app", null, modifier = Modifier.focusRequester(loginRow)) {
+            loginRowPressed = true
             RedditOAuthHelper.logout(context)
             Toast.makeText(context, "Logged out from Reddit", Toast.LENGTH_SHORT).show()
         }
     } else {
-        SettingRow("Log In", "Opens the browser to sign in to Reddit", null) {
+        SettingRow("Log In", "Opens the browser to sign in to Reddit", null, modifier = Modifier.focusRequester(loginRow)) {
+            loginRowPressed = true
             try {
                 RedditOAuthHelper.launchLogin(context)
             } catch (e: android.content.ActivityNotFoundException) {
@@ -284,7 +304,7 @@ private fun PairingDialog(onDone: () -> Unit) {
         val server = if (ip == null) null else TvPairing.Server(key) { token, user ->
             RedditOAuthHelper.saveSession(context, token, user)
             android.os.Handler(android.os.Looper.getMainLooper()).post {
-                Toast.makeText(context, "Connected as u/$user", Toast.LENGTH_LONG).show()
+                Toast.makeText(context, "Connected as u/${user.ifBlank { "User" }}", Toast.LENGTH_LONG).show()
                 onDoneNow()
             }
         }
