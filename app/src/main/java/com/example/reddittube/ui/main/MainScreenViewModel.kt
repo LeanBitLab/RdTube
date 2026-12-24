@@ -626,10 +626,10 @@ class MainScreenViewModel(
             }
             try {
                 dataRepository.fetchRedditVideos(query, sortVal, "explore").collect { posts ->
-                    // A page asked for from the cached list belongs to the old cursors
-                    resetLoadMore("explore")
                     val filtered = posts.filter { !isHidden(it.id) }.distinctBy { it.id }
                         .ifEmpty { fetchUnseen(query, sortVal, "explore") }
+                    // A page asked for from the cached list belongs to the old cursors
+                    resetLoadMore("explore")
                     if (filtered.isNotEmpty()) {
                         memoryFeedCache[cacheKey] = filtered
                         feedCursors[cacheKey] = dataRepository.getAfterMap("explore")
@@ -689,10 +689,10 @@ class MainScreenViewModel(
             }
             try {
                 dataRepository.fetchRedditVideos(query, sortVal, "subscribed").collect { posts ->
-                    // A page asked for from the cached list belongs to the old cursors
-                    resetLoadMore("subscribed")
                     val filtered = posts.filter { !isHidden(it.id) }.distinctBy { it.id }
                         .ifEmpty { fetchUnseen(query, sortVal, "subscribed") }
+                    // A page asked for from the cached list belongs to the old cursors
+                    resetLoadMore("subscribed")
                     if (filtered.isNotEmpty()) {
                         memoryFeedCache[cacheKey] = filtered
                         feedCursors[cacheKey] = dataRepository.getAfterMap("subscribed")

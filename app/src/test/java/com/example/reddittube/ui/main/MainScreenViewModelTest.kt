@@ -658,6 +658,35 @@ class MainScreenViewModelTest {
     }
 
     @Test
+    fun `a page asked for while a refresh looks for unseen posts does not join the fresh list`() = runTest(testDispatcher) {
+        var fetches = 0
+        var pages = 0
+        val repo = FakeRepository(
+            afterMap = { mapOf("test" to "start") },
+            fetchResult = { val first = fetches++ == 0; flow { emit(listOf(post(if (first) "old" else "hidden"))) } },
+            fetchMoreResult = {
+                val unseen = pages++ == 0
+                flow {
+                    kotlinx.coroutines.delay(if (unseen) 1_000 else 5_000)
+                    emit(FetchMoreResult(listOf(post(if (unseen) "fresh" else "old_page")), mapOf("test" to "x$unseen")))
+                }
+            }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.hidePost(post("hidden"))
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+        viewModel.refreshExplore(forceRefresh = true)
+        testDispatcher.scheduler.advanceTimeBy(500)
+        viewModel.loadMore(true)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.exploreState.value as MainScreenUiState.Success
+        assert(pages == 2) { "pages $pages" }
+        assert(state.data.map { it.id } == listOf("fresh") && !state.isLoadingMore) { "got $state" }
+    }
+
+    @Test
     fun `a post hidden during a refresh that finds nothing new stays hidden`() = runTest(testDispatcher) {
         var fetches = 0
         val repo = FakeRepository(fetchResult = {
