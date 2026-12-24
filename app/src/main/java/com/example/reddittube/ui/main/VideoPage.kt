@@ -230,6 +230,7 @@ fun VideoPage(
     val currentAutoNext by rememberUpdatedState(sharedPreferences.getBoolean("auto_next", false))
     val currentOnRemoveVideo by rememberUpdatedState(onRemoveVideo)
     val currentPost by rememberUpdatedState(post)
+    val currentIsLiked by rememberUpdatedState(isLiked)
 
     var hasMarkedWatched by remember(post.id) { mutableStateOf(false) }
     var activeWatchedMs by remember(post.id) { mutableStateOf(0L) }
@@ -355,7 +356,8 @@ fun VideoPage(
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP -> {
                     // ON_PAUSE pauses the player, so ON_STOP must not overwrite what ON_PAUSE remembered
-                    if (exoPlayer.isPlaying || exoPlayer.playWhenReady) wasPlayingBeforeBackground = true
+                    // playWhenReady stays true at the end of a video: an ended one must not replay on return
+                    if (exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED) wasPlayingBeforeBackground = true
                     exoPlayer.pause()
                 }
                 Lifecycle.Event.ON_RESUME -> {
@@ -461,8 +463,10 @@ fun VideoPage(
     }
 
     // Keep screen on while video is actively playing
-    DisposableEffect(isPlaying, isActive, activity) {
-        if (isPlaying && isActive) {
+    // isPlaying is false while buffering, so a long stall counts too
+    val keepScreenOn = isActive && (isPlaying || (isBuffering && playRequested))
+    DisposableEffect(keepScreenOn, activity) {
+        if (keepScreenOn) {
             activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -534,6 +538,7 @@ fun VideoPage(
     val tvPaused = !playRequested || exoPlayer.playbackState == Player.STATE_ENDED
     val togglePlayPause: () -> Unit = {
         val ended = exoPlayer.playbackState == Player.STATE_ENDED
+        pendingAutoPlay = false
         if (exoPlayer.playWhenReady && !ended) exoPlayer.pause() else exoPlayer.resumePlayback()
         showOverlay = true
         resetOverlayTimer(4000L)
@@ -570,6 +575,7 @@ fun VideoPage(
                         Key.MediaPause -> true
                         else -> exoPlayer.playWhenReady && !ended
                     }
+                    pendingAutoPlay = false
                     if (pause) exoPlayer.pause() else exoPlayer.resumePlayback()
                     showOverlay = true
                     resetOverlayTimer(4000L)
@@ -653,7 +659,8 @@ Box(
                                 currentOnSwipeAdvance()
                             } else if (totalX >= threshold) {
                                 if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onLike(currentPost)
+                                // The swipe only adds a like; onLike toggles
+                                if (!currentIsLiked) onLike(currentPost)
                                 currentOnSwipeAdvance()
                             }
                             totalX = 0f
@@ -676,7 +683,7 @@ Box(
                 },
                 update = { pv ->
                     pv.player = exoPlayer
-                    pv.keepScreenOn = isPlaying && isActive
+                    pv.keepScreenOn = keepScreenOn
                 },
                 modifier = Modifier.fillMaxSize()
             )
@@ -695,6 +702,8 @@ Box(
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = {
+                            // Start from the level in use: another page may have changed it (negative: system level)
+                            if (activity != null) brightnessPercentage = activity.window.attributes.screenBrightness
                             showBrightnessHud = true
                             showVolumeHud = false
                         },
@@ -753,6 +762,9 @@ Box(
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = {
+                            // Start from the level in use: the hardware keys may have changed it
+                            volumePercentage = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() /
+                                audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
                             showVolumeHud = true
                             showBrightnessHud = false
                         },
@@ -782,7 +794,8 @@ Box(
                             val targetVol = kotlin.math.round(nextVol * maxVol).toInt().coerceIn(0, maxVol)
                             if (targetVol != curVol) {
                                 audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                                onMuteChange(targetVol == 0)
+                                // Turning a muted video down must not unmute it
+                                if (targetVol == 0) onMuteChange(true) else if (targetVol > curVol) onMuteChange(false)
                             }
 
                             hudJob?.cancel()
@@ -852,7 +865,7 @@ Box(
 
         // Buffering indicator
         AnimatedVisibility(
-            visible = isBuffering,
+            visible = isBuffering || (resolvingLink && exoPlayer.playerError != null),
             modifier = Modifier.align(Alignment.Center),
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(150))
@@ -891,6 +904,7 @@ Box(
                     .onKeyEvent { it.key != Key.DirectionLeft && onPlayerKey(it) }
                     .clickable(interactionSource = null, indication = com.lean.reddittube.theme.CircleRippleWithFocusRing) {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        pendingAutoPlay = false
                         if (exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED) exoPlayer.pause()
                         else exoPlayer.resumePlayback()
                         resetOverlayTimer(4000L)
@@ -1541,16 +1555,18 @@ private fun VerticalGestureHUD(
 }
 
 private fun applyQualitySetting(player: ExoPlayer, quality: String) {
-    val maxVideoSize = when (quality) {
-        "240p" -> Pair(426, 240)
-        "360p" -> Pair(640, 360)
-        "480p" -> Pair(854, 480)
-        "720p" -> Pair(1280, 720)
-        "1080p" -> Pair(1920, 1080)
-        else -> Pair(Int.MAX_VALUE, Int.MAX_VALUE)
+    // The player checks width and height separately, so limit both to the long edge: a 720p portrait video is 720x1280.
+    // shortcut: a square video can exceed the chosen quality a little, compare the short edge if that matters
+    val longEdge = when (quality) {
+        "240p" -> 426
+        "360p" -> 640
+        "480p" -> 854
+        "720p" -> 1280
+        "1080p" -> 1920
+        else -> Int.MAX_VALUE
     }
     val parameters = player.trackSelectionParameters.buildUpon()
-        .setMaxVideoSize(maxVideoSize.first, maxVideoSize.second)
+        .setMaxVideoSize(longEdge, longEdge)
         .build()
     player.trackSelectionParameters = parameters
 }
