@@ -667,7 +667,7 @@ class DefaultDataRepository(
 
         val thumb = when {
             // A still image's full-size preview can exceed the thumbnail size cap
-            imageUrl.isNotEmpty() -> pickPreviewUrl(previewObj, 640) ?: ""
+            imageUrl.isNotEmpty() -> pickPreviewUrl(previewObj, 640) ?: fallbackThumb.takeIf { it.startsWith("http") } ?: ""
             previewSource.startsWith("http") -> previewSource
             fallbackThumb.startsWith("http") && fallbackThumb != "nsfw" && fallbackThumb != "default" && fallbackThumb != "spoiler" -> fallbackThumb
             else -> ""

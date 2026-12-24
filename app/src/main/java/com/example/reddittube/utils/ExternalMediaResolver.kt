@@ -129,7 +129,7 @@ object ExternalMediaResolver {
         return null
     }
 
-    suspend fun resolveRedgifsVideo(url: String): String? = withContext(Dispatchers.IO) {
+    suspend fun resolveRedgifsVideo(url: String, retry: Boolean = true): String? = withContext(Dispatchers.IO) {
         val cached = getCachedRedgifsVideo(url)
         if (cached != null) return@withContext cached
 
@@ -163,9 +163,13 @@ object ExternalMediaResolver {
                 } else if (code == 401 || code == 403) {
                     Log.w(TAG, "Redgifs API auth failure $code for $gifId, clearing token")
                     tokenMutex.withLock {
-                        cachedRedgifsToken = null
-                        tokenExpiryTime = 0L
+                        if (cachedRedgifsToken == token) { // another video may have renewed it already
+                            cachedRedgifsToken = null
+                            tokenExpiryTime = 0L
+                        }
                     }
+                    // A token stops working when the network changes: try once with a new one
+                    if (retry) return@withContext resolveRedgifsVideo(url, retry = false)
                 } else {
                     Log.w(TAG, "Redgifs API response $code for $gifId")
                 }

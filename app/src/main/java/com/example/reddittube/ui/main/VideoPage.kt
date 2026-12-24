@@ -1345,17 +1345,20 @@ Box(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 // Player seek slider
-                PlayerSlider(
-                    player = exoPlayer,
-                    onSeekStart = {
-                        isSeeking = true
-                        overlayJob?.cancel()
-                    },
-                    onSeekEnd = {
-                        isSeeking = false
-                        resetOverlayTimer(4000L)
-                    }
-                )
+                // A timeline runs left to right in every language, like the drag on it
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                    PlayerSlider(
+                        player = exoPlayer,
+                        onSeekStart = {
+                            isSeeking = true
+                            overlayJob?.cancel()
+                        },
+                        onSeekEnd = {
+                            isSeeking = false
+                            resetOverlayTimer(4000L)
+                        }
+                    )
+                }
             }
         }
 
