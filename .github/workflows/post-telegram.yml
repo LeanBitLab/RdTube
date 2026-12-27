@@ -28,6 +28,6 @@ jobs:
           TAGLINE: ${{ inputs.tagline }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
         run: |
-          curl -fsSL https://raw.githubusercontent.com/LeanBitLab/LeanType/main/docs/scripts/telegram_post.py -o "$RUNNER_TEMP/telegram_post.py"
+          curl -fsSL --max-time 30 --retry 3 https://raw.githubusercontent.com/LeanBitLab/LeanType/main/docs/scripts/telegram_post.py -o "$RUNNER_TEMP/telegram_post.py"
           version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
           python3 "$RUNNER_TEMP/telegram_post.py" --app RdTube --version "$version" --tagline "$TAGLINE" --changelog docs/releasenote/telegram_changelog.txt $DRY_RUN

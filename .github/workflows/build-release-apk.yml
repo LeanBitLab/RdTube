@@ -71,7 +71,7 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          curl -fsSL https://raw.githubusercontent.com/LeanBitLab/LeanType/main/docs/scripts/telegram_post.py -o "$RUNNER_TEMP/telegram_post.py"
+          curl -fsSL --max-time 30 --retry 3 https://raw.githubusercontent.com/LeanBitLab/LeanType/main/docs/scripts/telegram_post.py -o "$RUNNER_TEMP/telegram_post.py"
           python3 "$RUNNER_TEMP/telegram_post.py" --app RdTube --repo LeanBitLab/RdTube --version "${GITHUB_REF_NAME#v}" --notes docs/releasenote/release_notes_temp.md
 
       # Same post for Discord. Needs the secret DISCORD_WEBHOOK_URL, does nothing without it.
@@ -81,5 +81,5 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
         run: |
-          curl -fsSL https://raw.githubusercontent.com/LeanBitLab/LeanType/main/docs/scripts/telegram_post.py -o "$RUNNER_TEMP/telegram_post.py"
+          curl -fsSL --max-time 30 --retry 3 https://raw.githubusercontent.com/LeanBitLab/LeanType/main/docs/scripts/telegram_post.py -o "$RUNNER_TEMP/telegram_post.py"
           python3 "$RUNNER_TEMP/telegram_post.py" --discord --app RdTube --repo LeanBitLab/RdTube --version "${GITHUB_REF_NAME#v}" --notes docs/releasenote/release_notes_temp.md
