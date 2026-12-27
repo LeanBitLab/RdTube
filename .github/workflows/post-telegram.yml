@@ -1,7 +1,7 @@
 name: Post to Telegram
 
 # Manual only. Posts docs/releasenote/telegram_changelog.txt for the version in app/build.gradle.kts.
-# The same step in build-release-apk.yml stays paused, so releases post nothing.
+# Releases post on their own (build-release-apk.yml, stable v* tags).
 on:
   workflow_dispatch:
     inputs:
