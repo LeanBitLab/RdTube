@@ -9,6 +9,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.platform.LocalInputModeManager
@@ -18,6 +20,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,6 +47,7 @@ import com.lean.reddittube.ui.main.MainScreenViewModel
 import com.lean.reddittube.utils.formatRelativeTime
 import com.lean.reddittube.utils.formatScore
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -164,15 +169,32 @@ fun CommentsBottomSheet(
                         }
                     }
                 } else {
+                    val listState = rememberLazyListState()
+                    val scope = rememberCoroutineScope()
+                    var focusedKey by remember { mutableStateOf<Any?>(null) }
                     LazyColumn(
+                        state = listState,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(1f),
+                            .weight(1f)
+                            // The D-pad jumps from row to row: a row taller than the list scrolls to its end first
+                            .onPreviewKeyEvent { e ->
+                                val down = e.key == Key.DirectionDown
+                                if (e.type != KeyEventType.KeyDown || (!down && e.key != Key.DirectionUp)) return@onPreviewKeyEvent false
+                                val info = listState.layoutInfo
+                                val row = info.visibleItemsInfo.find { it.key == focusedKey } ?: return@onPreviewKeyEvent false
+                                val by = tallRowScroll(row.offset, row.size, info.viewportStartOffset, info.viewportEndOffset, down)
+                                if (by != 0) scope.launch { listState.animateScrollBy(by.toFloat()) }
+                                by != 0
+                            },
                         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         items(list, key = { comment -> "${comment.id}_${comment.createdUtc}" }) { comment ->
-                            CommentRow(comment = comment)
+                            CommentRow(
+                                comment = comment,
+                                modifier = Modifier.onFocusChanged { if (it.isFocused) focusedKey = "${comment.id}_${comment.createdUtc}" }
+                            )
                         }
                     }
                 }
@@ -211,11 +233,21 @@ fun CommentsBottomSheet(
     }
 }
 
+/** How far to scroll inside a focused row that is taller than the list; 0 when focus may move on. */
+internal fun tallRowScroll(offset: Int, size: Int, viewStart: Int, viewEnd: Int, down: Boolean): Int {
+    val view = viewEnd - viewStart
+    if (size <= view) return 0
+    val hidden = if (down) offset + size - viewEnd else viewStart - offset
+    if (hidden <= 2) return 0 // scroll rounding
+    val step = minOf(hidden, view * 3 / 4)
+    return if (down) step else -step
+}
+
 @Composable
-private fun CommentRow(comment: RedditComment) {
+private fun CommentRow(comment: RedditComment, modifier: Modifier = Modifier) {
     Surface(
         // Focusable so a remote can move down the list: the list scrolls to the focused row
-        modifier = Modifier.fillMaxWidth().focusRing().focusable(),
+        modifier = modifier.fillMaxWidth().focusRing().focusable(),
         shape = RoundedCornerShape(14.dp),
         color = SurfaceCard
     ) {
@@ -274,12 +306,26 @@ private fun CommentRow(comment: RedditComment) {
 
             Spacer(Modifier.height(8.dp))
 
-            Text(
+            if (comment.body.isNotEmpty()) Text(
                 text = comment.body,
                 color = TextPrimary,
                 fontSize = 14.sp,
                 lineHeight = 20.sp
             )
+            comment.images.forEachIndexed { i, image ->
+                if (i > 0 || comment.body.isNotEmpty()) Spacer(Modifier.height(8.dp))
+                val known = image.width > 0 && image.height > 0
+                val ratio = if (known) (image.width.toFloat() / image.height).coerceIn(0.4f, 5f) else 1.5f
+                // Never larger than the original (emotes are tiny) nor taller than 320 dp
+                val maxWidth = minOf(if (known) image.width.toFloat() else 320f, 320f * ratio)
+                ThumbnailImage(
+                    url = image.url,
+                    contentDescription = "Picture in comment",
+                    modifier = Modifier.widthIn(max = maxWidth.dp).fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(8.dp)),
+                    contentScale = ContentScale.Fit,
+                    fullSize = true
+                )
+            }
         }
     }
 }

@@ -64,8 +64,13 @@ data class RedditComment(
     val author: String,
     val body: String,
     val score: Int,
-    val createdUtc: Long
+    val createdUtc: Long,
+    val images: List<CommentImage> = emptyList()
 )
+
+/** A picture, GIF or emote in a comment, with its original size (0 when Reddit does not give one). */
+@androidx.compose.runtime.Immutable
+data class CommentImage(val url: String, val width: Int, val height: Int)
 
 // Sealed error hierarchy for typed error handling
 sealed class RedditError(message: String, cause: Throwable? = null) : Exception(message, cause) {
@@ -265,18 +270,7 @@ class DefaultDataRepository(
                             val kind = child.optString("kind", "")
                             if (kind == "t1") {
                                 val cData = child.optJSONObject("data") ?: continue
-                                val body = cData.optString("body", "").trim()
-                                if (body.isNotEmpty() && body != "[deleted]" && body != "[removed]") {
-                                    comments.add(
-                                        RedditComment(
-                                            id = cData.optString("id"),
-                                            author = cData.optString("author", "[deleted]"),
-                                            body = body,
-                                            score = cData.optInt("score", 0),
-                                            createdUtc = cData.optLong("created_utc", 0L)
-                                        )
-                                    )
-                                }
+                                parseComment(cData)?.let { comments.add(it) }
                             }
                         }
                     }
@@ -821,6 +815,49 @@ class DefaultDataRepository(
 }
 
 /** The widest preview rendition not wider than [maxWidth] (else the smallest one, else the source), or null. */
+/** Null for an empty, deleted or removed comment. Media links in the text become [RedditComment.images]. */
+internal fun parseComment(data: JSONObject): RedditComment? {
+    var body = data.optString("body", "").trim()
+    if (body.isEmpty() || body == "[deleted]" || body == "[removed]") return null
+    val media = data.optJSONObject("media_metadata")
+    val images = mutableListOf<CommentImage>()
+    for (id in media?.keys()?.asSequence()?.toList().orEmpty().sortedBy { data.optString("body").indexOf(it) }) {
+        val image = commentImage(id, media?.optJSONObject(id) ?: continue) ?: continue
+        images.add(image)
+        val key = Regex.escape(id)
+        body = body
+            .replace(Regex("!\\[[^\\]]*\\]\\($key[^)]*\\)"), "") // ![gif](giphy|id)
+            .replace(Regex("\\[([^\\]]*)\\]\\(https?://[^)\\s]*$key[^)]*\\)"), "$1") // [caption](link)
+            .replace(Regex("https?://(?:preview|i)\\.redd\\.it/\\S*$key\\S*"), "")
+    }
+    return RedditComment(
+        id = data.optString("id"),
+        author = data.optString("author", "[deleted]"),
+        body = body.trim(),
+        score = data.optInt("score", 0),
+        createdUtc = data.optLong("created_utc", 0L),
+        images = images
+    )
+}
+
+private val giphyId = Regex("giphy\\|([A-Za-z0-9]+).*")
+
+/** The widest copy up to 640 px, else the original (a GIF shows its first frame). */
+private fun commentImage(id: String, media: JSONObject): CommentImage? {
+    if (media.optString("status") != "valid") {
+        // Reddit's API marks GIPHY GIFs "invalid" and sends no address: ask GIPHY for the still frame
+        val giphy = giphyId.matchEntire(id)?.groupValues?.get(1) ?: return null
+        return CommentImage("https://i.giphy.com/media/$giphy/200_s.gif", 0, 0)
+    }
+    val source = media.optJSONObject("s") ?: return null
+    val previews = media.optJSONArray("p")
+    val preview = (0 until (previews?.length() ?: 0)).mapNotNull { previews?.optJSONObject(it) }
+        .plus(source).filter { it.optInt("x") <= 640 }.maxByOrNull { it.optInt("x") }
+    val url = listOf(preview?.optString("u"), source.optString("u"), source.optString("gif"))
+        .firstOrNull { it?.startsWith("https://") == true } ?: return null
+    return CommentImage(url.replace("&amp;", "&"), source.optInt("x"), source.optInt("y"))
+}
+
 internal fun pickPreviewUrl(preview: JSONObject?, maxWidth: Int): String? {
     val image = preview?.optJSONArray("images")?.optJSONObject(0) ?: return null
     val res = image.optJSONArray("resolutions")
