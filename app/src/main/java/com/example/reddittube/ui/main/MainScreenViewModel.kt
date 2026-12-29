@@ -149,6 +149,21 @@ class MainScreenViewModel(
         refreshSubscribed(updated.sorted().joinToString("+"))
     }
 
+    /** Subreddits pinned to the TV rail, in the order they were added. */
+    private val _pinnedSubreddits = MutableStateFlow(
+        prefs.getString("tv_pinned_subreddits", null).orEmpty().split(',').filter { it.isNotEmpty() }
+    )
+    val pinnedSubreddits: StateFlow<List<String>> = _pinnedSubreddits.asStateFlow()
+
+    fun togglePin(sub: String) {
+        val name = sub.trim()
+        if (name.isEmpty()) return
+        val others = _pinnedSubreddits.value.filterNot { it.equals(name, ignoreCase = true) }
+        val updated = if (others.size < _pinnedSubreddits.value.size) others else others + name
+        _pinnedSubreddits.value = updated
+        prefs.edit().putString("tv_pinned_subreddits", updated.joinToString(",")).apply()
+    }
+
     private val watchedIds = prefs.getStringSet("watched_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
     private val watchedOrder: MutableList<String> = try {
         org.json.JSONArray(prefs.getString("watched_order", "[]") ?: "[]").let { arr ->

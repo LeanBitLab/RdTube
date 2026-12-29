@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Refresh
@@ -53,6 +54,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.key
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,6 +81,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -131,6 +138,7 @@ fun TvHomeScreen(
     val exploreState by viewModel.exploreState.collectAsStateWithLifecycle()
     val subscribedState by viewModel.subscribedState.collectAsStateWithLifecycle()
     val subscribed by viewModel.subscribedSubreddits.collectAsStateWithLifecycle()
+    val pinned by viewModel.pinnedSubreddits.collectAsStateWithLifecycle()
     val likedIds by viewModel.likedIdsFlow.collectAsStateWithLifecycle()
 
     var page by rememberSaveable { mutableIntStateOf(0) }
@@ -148,6 +156,7 @@ fun TvHomeScreen(
     else com.lean.reddittube.ui.main.components.AutoUpdateCheck(showDialog = false)
     // Nothing has focus when the screen opens, so the first D-pad press would do nothing
     val railFocus = remember { List(TvTab.entries.size) { FocusRequester() } }
+    val pinFocus = remember(pinned) { pinned.associateWith { FocusRequester() } }
     var railFocused by remember { mutableStateOf(false) }
     var contentFocused by remember { mutableStateOf(false) }
     val updateAvailable by com.lean.reddittube.utils.AppUpdater.available.collectAsStateWithLifecycle()
@@ -170,14 +179,15 @@ fun TvHomeScreen(
     // The tab a subreddit was opened from: Back returns there, like on the phone
     var originPage by rememberSaveable { mutableStateOf<Int?>(null) }
     var lastBackPress by remember { mutableLongStateOf(0L) }
-    val openSubreddit: (String) -> Unit = { sub ->
+    fun openSubreddit(sub: String, railItem: FocusRequester) {
         if (page != TvTab.EXPLORE.ordinal) originPage = page
         // Until the new feed arrives the state still holds the previous one
         // (loading more copies the state but keeps its list, so compare the lists)
         val previous = (viewModel.exploreState.value as? MainScreenUiState.Success)?.data?.takeIf { sub != viewModel.exploreQuery }
         viewModel.refreshExplore(sub)
         page = TvTab.EXPLORE.ordinal
-        railFocus[TvTab.EXPLORE.ordinal].requestFocus()
+        railPage = page
+        railItem.requestFocus()
         firstVideoJob?.cancel()
         firstVideoJob = scope.launch {
             val feed = viewModel.exploreState.first { it is MainScreenUiState.Success && it.data !== previous } as MainScreenUiState.Success
@@ -185,6 +195,7 @@ fun TvHomeScreen(
             if (railFocused && page == TvTab.EXPLORE.ordinal) tvFocusPostId = feed.data.firstOrNull()?.id
         }
     }
+    val openSubreddit: (String) -> Unit = { openSubreddit(it, railFocus[TvTab.EXPLORE.ordinal]) }
     var showSort by remember { mutableStateOf(false) }
     var commentPost by remember { mutableStateOf<RedditPost?>(null) }
 
@@ -197,6 +208,7 @@ fun TvHomeScreen(
     }
 
     val customExplore = viewModel.exploreQuery != MainScreenViewModel.DEFAULT_EXPLORE_FEED
+    val pinOfFeed = pinned.find { it.equals(viewModel.exploreQuery, ignoreCase = true) }
     LaunchedEffect(Unit) {
         tvOpenSubreddit?.let {
             tvOpenSubreddit = null
@@ -248,6 +260,8 @@ fun TvHomeScreen(
             KeptGrid(TvTab.EXPLORE) { shown ->
                 TvFeedGrid(
                     title = if (customExplore) "r/${viewModel.exploreQuery}" else "",
+                    pinned = pinOfFeed != null,
+                    onPin = { viewModel.togglePin(viewModel.exploreQuery) },
                     state = exploreState,
                     onClick = { list, i -> openPlayer(list, i, "explore") },
                     onHide = viewModel::hidePost,
@@ -316,22 +330,66 @@ fun TvHomeScreen(
             if (page == TvTab.SETTINGS.ordinal) TvSettingsScreen(Modifier.fillMaxSize())
         }
 
+        // The pin whose feed is open is highlighted instead of Explore
+        val openPin = pinOfFeed.takeIf { railPage == TvTab.EXPLORE.ordinal }
+        // OK held to unpin keeps repeating on the item that gets the focus next: ignore it until it is released
+        var ignoreOk by remember { mutableStateOf(false) }
         val railWidth by animateDpAsState(if (railFocused) RAIL_EXPANDED else RAIL_COLLAPSED, label = "TvRailWidth")
         Column(
             modifier = Modifier
-                .fillMaxHeight().width(railWidth).background(SurfaceBar).padding(vertical = 16.dp, horizontal = 8.dp)
+                .fillMaxHeight().width(railWidth).background(SurfaceBar)
                 .onFocusChanged { railFocused = it.hasFocus }
                 // Coming back from the content lands on the open tab, not the nearest one
-                .focusProperties { enter = { railFocus[page] } }
-                .focusGroup(),
+                .focusProperties { enter = { openPin?.let { pinFocus[it] } ?: railFocus[page] } }
+                .onPreviewKeyEvent { e ->
+                    val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+                    (ok && ignoreOk).also { if (it && e.type == KeyEventType.KeyUp) ignoreOk = false }
+                }
+                .focusGroup()
+                // Many pins do not fit on the screen
+                .verticalScroll(rememberScrollState())
+                .padding(vertical = 16.dp, horizontal = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
         ) {
             TvTab.entries.forEach { tab ->
+                if (tab == TvTab.SETTINGS) pinned.forEachIndexed { i, sub ->
+                    key(sub) {
+                        TvRailItem(
+                            "r/$sub", selected = sub == openPin, expanded = railFocused,
+                            // Only OK opens a pin: loading every feed the focus passes would use up Reddit's request limit
+                            onFocus = {}, onSelect = { openSubreddit(sub, pinFocus.getValue(sub)) },
+                            onLongSelect = {
+                                // The pin takes the focus with it: move it to a neighbour, else to the open tab
+                                ignoreOk = true
+                                ((pinned.getOrNull(i + 1) ?: pinned.getOrNull(i - 1))?.let { pinFocus[it] } ?: railFocus[page]).requestFocus()
+                                viewModel.togglePin(sub)
+                                Toast.makeText(appContext, "Unpinned r/$sub", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.focusRequester(pinFocus.getValue(sub))
+                        ) { tint ->
+                            Box(Modifier.size(28.dp).background(tint, CircleShape), Alignment.Center) {
+                                Text(sub.take(1).uppercase(), color = Color.Black, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
                 TvRailItem(
-                    tab, selected = railPage == tab.ordinal, expanded = railFocused, badge = tab == TvTab.SETTINGS && updateAvailable != null,
-                    onFocus = { railPage = tab.ordinal }, onSelect = { railPage = tab.ordinal; page = tab.ordinal },
+                    tab.label, selected = railPage == tab.ordinal && (tab != TvTab.EXPLORE || openPin == null), expanded = railFocused,
+                    onFocus = { railPage = tab.ordinal },
+                    onSelect = {
+                        railPage = tab.ordinal
+                        page = tab.ordinal
+                        // With a pin open, OK on Explore is the way back to the Explore feed
+                        if (tab == TvTab.EXPLORE && openPin != null) {
+                            openSubreddit(MainScreenViewModel.DEFAULT_EXPLORE_FEED)
+                            originPage = null
+                        }
+                    },
                     modifier = Modifier.focusRequester(railFocus[tab.ordinal])
-                )
+                ) { tint ->
+                    Icon(tab.icon, contentDescription = null, tint = tint, modifier = Modifier.size(28.dp))
+                    if (tab == TvTab.SETTINGS && updateAvailable != null) Box(Modifier.align(Alignment.TopEnd).size(10.dp).background(Color(0xFFE53935), CircleShape))
+                }
             }
         }
     }
@@ -347,7 +405,17 @@ fun TvHomeScreen(
 }
 
 @Composable
-private fun TvRailItem(tab: TvTab, selected: Boolean, expanded: Boolean, badge: Boolean, onFocus: () -> Unit, onSelect: () -> Unit, modifier: Modifier = Modifier) {
+private fun TvRailItem(
+    label: String,
+    selected: Boolean,
+    expanded: Boolean,
+    onFocus: () -> Unit,
+    onSelect: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Long-press OK: unpins a subreddit. */
+    onLongSelect: (() -> Unit)? = null,
+    icon: @Composable BoxScope.(tint: Color) -> Unit
+) {
     val tint = if (selected) Color.White else TextSecondary
     Row(
         modifier = modifier
@@ -356,19 +424,17 @@ private fun TvRailItem(tab: TvTab, selected: Boolean, expanded: Boolean, badge: 
             .onFocusChanged { if (it.isFocused) onFocus() }
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-            .combinedClickable(onClick = onSelect)
+            .combinedClickable(onLongClickLabel = if (onLongSelect == null) null else "Unpin", onLongClick = onLongSelect, onClick = onSelect)
+            .semantics { contentDescription = label }
             .padding(vertical = 12.dp, horizontal = 12.dp),
         // Icon-only rail: centre the icon so the highlight has equal margins on both sides
         horizontalArrangement = if (expanded) Arrangement.Start else Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
-            Icon(tab.icon, contentDescription = tab.label, tint = tint, modifier = Modifier.size(28.dp))
-            if (badge) Box(Modifier.align(Alignment.TopEnd).size(10.dp).background(Color(0xFFE53935), androidx.compose.foundation.shape.CircleShape))
-        }
+        Box { icon(tint) }
         if (expanded) {
             Spacer(Modifier.width(14.dp))
-            Text(tab.label, color = tint, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            Text(label, color = tint, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -377,6 +443,8 @@ private fun TvRailItem(tab: TvTab, selected: Boolean, expanded: Boolean, badge: 
 private fun TvFeedGrid(
     title: String,
     state: MainScreenUiState,
+    pinned: Boolean = false,
+    onPin: () -> Unit = {},
     onClick: (List<RedditPost>, Int) -> Unit,
     onHide: (RedditPost) -> Unit,
     onLoadMore: () -> Unit,
@@ -446,6 +514,10 @@ private fun TvFeedGrid(
             // The rail already names the tab: a heading shows only for a custom subreddit
             if (title.isNotEmpty()) Text(title, color = TextPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = pill.padding(horizontal = 12.dp, vertical = 4.dp))
             Spacer(Modifier.weight(1f))
+            if (title.isNotEmpty()) {
+                MinimalButton(modifier = pill, onClick = onPin, label = if (pinned) "Unpin" else "Pin") { Icon(Icons.Filled.PushPin, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
+                Spacer(Modifier.width(12.dp))
+            }
             MinimalButton(modifier = pill, onClick = onSort, label = "Sort") { Icon(Icons.Filled.Sort, null, tint = Color.White, modifier = Modifier.size(18.dp)) }
             Spacer(Modifier.width(12.dp))
             MinimalButton(modifier = pill.focusRequester(refreshFocus), onClick = onRefresh, label = "Refresh") { Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(18.dp)) }

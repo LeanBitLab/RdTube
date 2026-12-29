@@ -123,6 +123,8 @@ fun VideoPage(
     isActive: Boolean,
     subscribedSet: Set<String> = emptySet(),
     onSubscribeToggle: (String) -> Unit = {},
+    isPinned: Boolean = false,
+    onPinToggle: (String) -> Unit = {},
     onRemoveVideo: (RedditPost) -> Unit = {},
     onLike: (RedditPost) -> Unit = {},
     isLiked: Boolean = false,
@@ -1020,6 +1022,7 @@ Box(
                     com.lean.reddittube.ui.tv.TvPanelItem(if (isLiked) Icons.Default.Favorite else Icons.Default.FavoriteBorder, if (isLiked) "Liked" else "Like") { onLike(post) },
                     com.lean.reddittube.ui.tv.TvPanelItem(if (subbed) Icons.Default.Check else Icons.Default.Add, if (subbed) "Subscribed" else "Subscribe") { onSubscribeToggle(post.subreddit.lowercase()) },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Subscriptions, "Open r/${post.subreddit}", closeAfter = true) { onSubredditClick(post.subreddit) },
+                    com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.PushPin, if (isPinned) "Unpin from sidebar" else "Pin to sidebar") { onPinToggle(post.subreddit) },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide video", closeAfter = true) { onRemoveVideo(post); onSwipeAdvance() },
                     com.lean.reddittube.ui.tv.TvPanelItem(if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, if (isMuted) "Muted" else "Mute") { onMuteChange(!isMuted) },
                     com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Repeat, "Loop", onOff(isLoopEnabled)) {

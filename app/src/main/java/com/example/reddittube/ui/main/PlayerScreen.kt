@@ -72,6 +72,8 @@ fun PlayerScreen(
                 isLoadingMore = liveLoadingMore,
                 subscribedSet = subscribedSubreddits,
                 onSubscribeToggle = viewModel::toggleSubscription,
+                pinnedSubreddits = viewModel.pinnedSubreddits.collectAsStateWithLifecycle().value,
+                onPinToggle = viewModel::togglePin,
                 onRemoveVideo = { viewModel.markAsWatched(it) },
                 onLike = viewModel::toggleLike,
                 likedIds = likedIds,

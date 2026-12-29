@@ -15,6 +15,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Before
 import org.junit.Test
 import org.mockito.Mockito
@@ -343,6 +344,21 @@ class MainScreenViewModelTest {
 
         viewModel.clearWatchedHistory()
         assert(viewModel.watchedHistoryFlow.value.isEmpty())
+    }
+
+    @Test
+    fun `pins keep their order, ignore case and are saved`() = runTest(testDispatcher) {
+        val repo = FakeRepository()
+        Mockito.`when`(repo.mockPrefs.getString(Mockito.eq("tv_pinned_subreddits"), Mockito.any())).thenReturn("videos,Aww")
+        val vm = MainScreenViewModel(repo, testDispatcher)
+        assertEquals(listOf("videos", "Aww"), vm.pinnedSubreddits.value)
+        vm.togglePin("gifs")
+        assertEquals(listOf("videos", "Aww", "gifs"), vm.pinnedSubreddits.value)
+        vm.togglePin("aww")
+        assertEquals(listOf("videos", "gifs"), vm.pinnedSubreddits.value)
+        vm.togglePin(" ")
+        assertEquals(listOf("videos", "gifs"), vm.pinnedSubreddits.value)
+        Mockito.verify(repo.mockPrefs.edit()).putString("tv_pinned_subreddits", "videos,gifs")
     }
 
     @Test
