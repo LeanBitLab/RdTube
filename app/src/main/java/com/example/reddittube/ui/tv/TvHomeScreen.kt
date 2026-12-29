@@ -173,13 +173,14 @@ fun TvHomeScreen(
     val openSubreddit: (String) -> Unit = { sub ->
         if (page != TvTab.EXPLORE.ordinal) originPage = page
         // Until the new feed arrives the state still holds the previous one
-        val previous = viewModel.exploreState.value.takeIf { sub != viewModel.exploreQuery }
+        // (loading more copies the state but keeps its list, so compare the lists)
+        val previous = (viewModel.exploreState.value as? MainScreenUiState.Success)?.data?.takeIf { sub != viewModel.exploreQuery }
         viewModel.refreshExplore(sub)
         page = TvTab.EXPLORE.ordinal
         railFocus[TvTab.EXPLORE.ordinal].requestFocus()
         firstVideoJob?.cancel()
         firstVideoJob = scope.launch {
-            val feed = viewModel.exploreState.first { it is MainScreenUiState.Success && it !== previous } as MainScreenUiState.Success
+            val feed = viewModel.exploreState.first { it is MainScreenUiState.Success && it.data !== previous } as MainScreenUiState.Success
             // Not if the user has moved on while it loaded
             if (railFocused && page == TvTab.EXPLORE.ordinal) tvFocusPostId = feed.data.firstOrNull()?.id
         }
@@ -282,6 +283,10 @@ fun TvHomeScreen(
                     onLoadMoreSubreddits = { viewModel.loadMoreSubreddits() },
                     isSubredditSearching = viewModel.isSubredditSearching.collectAsStateWithLifecycle().value,
                     isSubredditSearchingMore = viewModel.isSubredditSearchingMore.collectAsStateWithLifecycle().value,
+                    hasMoreSubreddits = viewModel.subredditSearchCursor.collectAsStateWithLifecycle().value != null,
+                    hasMoreVideos = viewModel.videoSearchCursor.collectAsStateWithLifecycle().value != null,
+                    subredditSearchError = viewModel.subredditSearchError.collectAsStateWithLifecycle().value,
+                    videoSearchError = viewModel.videoSearchError.collectAsStateWithLifecycle().value,
                     videoSearchResults = viewModel.videoSearchResults.collectAsStateWithLifecycle().value,
                     isVideoSearching = viewModel.isVideoSearching.collectAsStateWithLifecycle().value,
                     onLoadMoreVideos = { viewModel.loadMoreVideos() },
@@ -490,10 +495,11 @@ internal fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: (() -> U
             .background(SurfaceRaised)
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-            ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize())
+            ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize(), isImage = post.isImage)
             Row(Modifier.align(Alignment.BottomEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val badge = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)
                 if (post.over18) Text("18+", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = badge)
+                if (post.isGifMedia || post.isImage) Text(if (post.isGifMedia) "GIF" else "IMG", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = badge)
                 if (post.duration > 0) Text(formatDuration(post.duration), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = badge)
             }
         }

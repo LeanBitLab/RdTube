@@ -64,7 +64,7 @@ One universal APK (`app-release.apk`) for all devices. Requires Android 7.0+.
 | **Video playback** | Hardware-accelerated Media3 ExoPlayer; configurable feed prefetching; source preview thumbnails; MP4 export with audio; loop, auto-advance, speed (0.5x to 2.0x) and mute controls; persistent rotation lock |
 | **Gestures & navigation** | Vertical edge sliders for brightness and volume; double-tap seeking (10s); swipe to like or dismiss with haptics; 5-slot floating dock; sequential back stack |
 | **Search & discovery** | Top search bar; subreddits and videos tabs; real-time filters (Relevance, Hot, Top, New, Comments); unified search history; multi-subreddit feed sorting |
-| **Privacy & data** | Strictly local library for likes, history and subscriptions; instant history clearing via StateFlow; zero tracking or external sync |
+| **Privacy & data** | Strictly local library for likes, history and subscriptions; instant history clearing via StateFlow; zero tracking or external sync. GIFs in comments load from GIPHY |
 | **Reddit access** | Zero-setup anonymous guest browsing; optional 1-tap read-only OAuth for unrestricted and NSFW feeds; optional developer API key overrides |
 | **Comments** | Account-free discussion bottom sheet (side panel on TV); top comments; post metadata with author and score badges |
 | **Android TV** | Home grid with a side rail that shows icons until focused; pause and press Left for player options (speed, quality, comments, open subreddit and more); quality, sort and comments in side panels; TV settings; sign in by scanning a QR code with your phone |

@@ -531,4 +531,191 @@ class MainScreenViewModelTest {
         val data = (viewModel.exploreState.value as MainScreenUiState.Success).data
         assert(data.map { it.id } == listOf("id_2")) { "got ${data.map { it.id }}" }
     }
+
+    /** Repository whose first page holds only the watched post "seen"; more pages come from [more]. */
+    private fun watchedFirstPage(cursor: String?, more: () -> FetchMoreResult): FakeRepository {
+        var cursors: Map<String, String?> = mapOf("test" to cursor)
+        return FakeRepository(
+            fetchResult = { flowOf(listOf(post("seen"))) },
+            fetchMoreResult = { flowOf(more()) },
+            afterMap = { cursors },
+            onSaveAfterMap = { cursors = it }
+        )
+    }
+
+    @Test
+    fun `a fully watched first page continues on the next page`() = runTest(testDispatcher) {
+        val viewModel = MainScreenViewModel(watchedFirstPage("c1") { FetchMoreResult(listOf(post("new")), mapOf("test" to null)) }, testDispatcher)
+        viewModel.markAsWatched(post("seen"))
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.exploreState.value
+        assert((state as? MainScreenUiState.Success)?.data?.map { it.id } == listOf("new")) { "got $state" }
+    }
+
+    @Test
+    fun `a fully watched feed is an error, after a limited number of pages`() = runTest(testDispatcher) {
+        for ((cursor, expectedPages) in listOf(null to 0, "c1" to 2)) {
+            var pages = 0
+            val viewModel = MainScreenViewModel(
+                watchedFirstPage(cursor) { pages++; FetchMoreResult(listOf(post("seen")), mapOf("test" to "c$pages")) }, testDispatcher
+            )
+            viewModel.markAsWatched(post("seen"))
+            viewModel.refreshExplore()
+            testDispatcher.scheduler.advanceUntilIdle()
+
+            assert(viewModel.exploreState.value is MainScreenUiState.Error) { "got ${viewModel.exploreState.value}" }
+            assert(pages == expectedPages) { "asked for $pages pages, expected $expectedPages" }
+        }
+    }
+
+    @Test
+    fun `a failed next page is not reported as everything watched`() = runTest(testDispatcher) {
+        val viewModel = MainScreenViewModel(watchedFirstPage("c1") { FetchMoreResult(emptyList(), mapOf("test" to "c1")) }, testDispatcher)
+        viewModel.markAsWatched(post("seen"))
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.exploreState.value
+        assert((state as? MainScreenUiState.Error)?.throwable is RedditError.NetworkError) { "got $state" }
+    }
+
+    @Test
+    fun `only a network load gets a new load id`() = runTest(testDispatcher) {
+        val viewModel = MainScreenViewModel(FakeRepository(fetchResult = { flowOf(listOf(post("a"), post("b"))) }), testDispatcher)
+        fun loadId() = (viewModel.exploreState.value as MainScreenUiState.Success).loadId
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+        val first = loadId()
+        assert(first == viewModel.lastLoadId && first > 0) { "got $first" }
+
+        viewModel.hidePost(post("a"))
+        assert(loadId() == first) { "hiding a post is not a load" }
+
+        viewModel.refreshExplore(forceRefresh = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assert(loadId() > first) { "got ${loadId()}" }
+    }
+
+    @Test
+    fun `a failed video search reports the error and the next search clears it`() = runTest(testDispatcher) {
+        val repo = FakeRepository(videoPage = { query, _ ->
+            if (query == "cats") flow { throw RedditError.NetworkError("Timeout") } else flowOf(videos(null, "v1"))
+        })
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.searchVideos("cats", immediate = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assert(viewModel.videoSearchError.value != null)
+
+        viewModel.searchVideos("dogs", immediate = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assert(viewModel.videoSearchError.value == null)
+        assert(viewModel.videoSearchResults.value.map { it.id } == listOf("v1"))
+    }
+
+    @Test
+    fun `an empty search page with a cursor can load further`() = runTest(testDispatcher) {
+        val repo = FakeRepository(videoPage = { _, after -> flowOf(if (after == null) videos("c1") else videos(null, "v1")) })
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.searchVideos("cats", immediate = true)
+        testDispatcher.scheduler.advanceUntilIdle()
+        assert(viewModel.videoSearchCursor.value == "c1")
+
+        viewModel.loadMoreVideos()
+        testDispatcher.scheduler.advanceUntilIdle()
+        assert(viewModel.videoSearchResults.value.map { it.id } == listOf("v1"))
+        assert(viewModel.videoSearchCursor.value == null)
+    }
+
+    @Test
+    fun `recent searches keep their order and the old set is still read`() {
+        val prefs = Mockito.mock(SharedPreferences::class.java)
+        Mockito.`when`(prefs.getStringSet(Mockito.eq("search_history"), Mockito.any())).thenReturn(setOf("old"))
+        assert(readSearchHistory(prefs) == listOf("old"))
+
+        Mockito.`when`(prefs.getString(Mockito.eq("search_history_list"), Mockito.any())).thenReturn("""["zebra","ant","moth"]""")
+        assert(readSearchHistory(prefs) == listOf("zebra", "ant", "moth"))
+    }
+
+    @Test
+    fun `a page asked for during a refresh does not join the fresh list`() = runTest(testDispatcher) {
+        var fetches = 0
+        val repo = FakeRepository(
+            fetchResult = { val first = fetches++ == 0; flow { if (first) emit(listOf(post("old"))) else { kotlinx.coroutines.delay(1_000); emit(listOf(post("fresh"))) } } },
+            fetchMoreResult = { flow { kotlinx.coroutines.delay(5_000); emit(FetchMoreResult(listOf(post("old_page")), mapOf("test" to "x"))) } }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+        viewModel.refreshExplore(forceRefresh = true)
+        testDispatcher.scheduler.advanceTimeBy(500)
+        viewModel.loadMore(true)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.exploreState.value as MainScreenUiState.Success
+        assert(state.data.map { it.id } == listOf("fresh") && !state.isLoadingMore) { "got $state" }
+    }
+
+    @Test
+    fun `a page asked for while a refresh looks for unseen posts does not join the fresh list`() = runTest(testDispatcher) {
+        var fetches = 0
+        var pages = 0
+        val repo = FakeRepository(
+            afterMap = { mapOf("test" to "start") },
+            fetchResult = { val first = fetches++ == 0; flow { emit(listOf(post(if (first) "old" else "hidden"))) } },
+            fetchMoreResult = {
+                val unseen = pages++ == 0
+                flow {
+                    kotlinx.coroutines.delay(if (unseen) 1_000 else 5_000)
+                    emit(FetchMoreResult(listOf(post(if (unseen) "fresh" else "old_page")), mapOf("test" to "x$unseen")))
+                }
+            }
+        )
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.hidePost(post("hidden"))
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+        viewModel.refreshExplore(forceRefresh = true)
+        testDispatcher.scheduler.advanceTimeBy(500)
+        viewModel.loadMore(true)
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val state = viewModel.exploreState.value as MainScreenUiState.Success
+        assert(pages == 2) { "pages $pages" }
+        assert(state.data.map { it.id } == listOf("fresh") && !state.isLoadingMore) { "got $state" }
+    }
+
+    @Test
+    fun `a post hidden during a refresh that finds nothing new stays hidden`() = runTest(testDispatcher) {
+        var fetches = 0
+        val repo = FakeRepository(fetchResult = {
+            val first = fetches++ == 0
+            flow { if (first) emit(listOf(post("a"), post("b"))) else { kotlinx.coroutines.delay(1_000); emit(listOf(post("a"))) } }
+        })
+        val viewModel = MainScreenViewModel(repo, testDispatcher)
+        viewModel.refreshExplore()
+        testDispatcher.scheduler.advanceUntilIdle()
+        viewModel.refreshExplore(forceRefresh = true)
+        testDispatcher.scheduler.advanceTimeBy(500)
+        viewModel.hidePost(post("a"))
+        testDispatcher.scheduler.advanceUntilIdle()
+
+        val data = (viewModel.exploreState.value as MainScreenUiState.Success).data
+        assert(data.map { it.id } == listOf("b")) { "got ${data.map { it.id }}" }
+    }
+
+    @Test
+    fun `typed text becomes a valid subreddit name or none`() {
+        val cases = mapOf("/r/Aww" to "aww", "r/aww/" to "aww", "ask reddit" to "askreddit", "funny+videos" to "funny+videos",
+            "c++" to "", "pets & animals" to "", " " to "")
+        for ((typed, name) in cases) assert(typedSubredditName(typed) == name) { "$typed -> ${typedSubredditName(typed)}" }
+    }
+
+    @Test
+    fun `just under a year is 11 months, not 12`() {
+        val now = System.currentTimeMillis() / 1000
+        assert(com.lean.reddittube.utils.formatRelativeTime(now - 362 * 86400L) == "11mo ago")
+        assert(com.lean.reddittube.utils.formatRelativeTime(now - 366 * 86400L) == "1y ago")
+    }
 }

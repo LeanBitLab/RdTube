@@ -230,6 +230,7 @@ fun VideoPage(
     val currentAutoNext by rememberUpdatedState(sharedPreferences.getBoolean("auto_next", false))
     val currentOnRemoveVideo by rememberUpdatedState(onRemoveVideo)
     val currentPost by rememberUpdatedState(post)
+    val currentIsLiked by rememberUpdatedState(isLiked)
 
     var hasMarkedWatched by remember(post.id) { mutableStateOf(false) }
     var activeWatchedMs by remember(post.id) { mutableStateOf(0L) }
@@ -355,7 +356,8 @@ fun VideoPage(
                 Lifecycle.Event.ON_PAUSE,
                 Lifecycle.Event.ON_STOP -> {
                     // ON_PAUSE pauses the player, so ON_STOP must not overwrite what ON_PAUSE remembered
-                    if (exoPlayer.isPlaying || exoPlayer.playWhenReady) wasPlayingBeforeBackground = true
+                    // playWhenReady stays true at the end of a video: an ended one must not replay on return
+                    if (exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED) wasPlayingBeforeBackground = true
                     exoPlayer.pause()
                 }
                 Lifecycle.Event.ON_RESUME -> {
@@ -419,21 +421,23 @@ fun VideoPage(
     var hudJob by remember { mutableStateOf<Job?>(null) }
 
     // Downloader status
-    var downloadProgress by remember { mutableStateOf<String?>(null) }
+    val downloadProgress = DownloadHelper.running[post.id]
     val startDownload: () -> Unit = {
-        if (downloadProgress == null) {
-            coroutineScope.launch {
+        if (post.id !in DownloadHelper.running) {
+            val appContext = context.applicationContext
+            DownloadHelper.running[post.id] = "Starting download..."
+            DownloadHelper.scope.launch {
                 val dlUrl = com.lean.reddittube.utils.ExternalMediaResolver.getCachedRedgifsVideo(post.contentUrl.ifEmpty { post.videoUrl }) ?: post.fallbackUrl
                 DownloadHelper.downloadRedditVideo(
-                    context = context,
+                    context = appContext,
                     fallbackUrl = dlUrl,
                     dashUrl = if (com.lean.reddittube.utils.ExternalMediaResolver.isRedgifsUrl(post.contentUrl)) "" else post.dashUrl,
                     title = post.title,
-                    onProgress = { text -> downloadProgress = text },
+                    onProgress = { text -> DownloadHelper.running[post.id] = text },
                     onComplete = { success, result ->
-                        downloadProgress = null
-                        if (success) Toast.makeText(context, "Saved to Downloads: $result", Toast.LENGTH_LONG).show()
-                        else Toast.makeText(context, "Download failed: $result", Toast.LENGTH_LONG).show()
+                        DownloadHelper.running.remove(post.id)
+                        if (success) Toast.makeText(appContext, "Saved to Downloads: $result", Toast.LENGTH_LONG).show()
+                        else Toast.makeText(appContext, "Download failed: $result", Toast.LENGTH_LONG).show()
                     }
                 )
             }
@@ -461,8 +465,10 @@ fun VideoPage(
     }
 
     // Keep screen on while video is actively playing
-    DisposableEffect(isPlaying, isActive, activity) {
-        if (isPlaying && isActive) {
+    // isPlaying is false while buffering, so a long stall counts too
+    val keepScreenOn = isActive && (isPlaying || (isBuffering && playRequested))
+    DisposableEffect(keepScreenOn, activity) {
+        if (keepScreenOn) {
             activity?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         } else {
             activity?.window?.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -534,6 +540,7 @@ fun VideoPage(
     val tvPaused = !playRequested || exoPlayer.playbackState == Player.STATE_ENDED
     val togglePlayPause: () -> Unit = {
         val ended = exoPlayer.playbackState == Player.STATE_ENDED
+        pendingAutoPlay = false
         if (exoPlayer.playWhenReady && !ended) exoPlayer.pause() else exoPlayer.resumePlayback()
         showOverlay = true
         resetOverlayTimer(4000L)
@@ -570,6 +577,7 @@ fun VideoPage(
                         Key.MediaPause -> true
                         else -> exoPlayer.playWhenReady && !ended
                     }
+                    pendingAutoPlay = false
                     if (pause) exoPlayer.pause() else exoPlayer.resumePlayback()
                     showOverlay = true
                     resetOverlayTimer(4000L)
@@ -635,25 +643,30 @@ Box(
                     // Not on TV: an air mouse drifting during a click must not like or remove a video.
                     if (isTv) return@pointerInput
                     var totalX = 0f
+                    var totalY = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = { totalX = 0f },
+                        onDragStart = { totalX = 0f; totalY = 0f },
                         onDragCancel = { totalX = 0f; swipeProgress = 0f },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             totalX += dragAmount
+                            totalY += change.position.y - change.previousPosition.y
                             val threshold = size.width * 0.25f
                             swipeProgress = (totalX / threshold).coerceIn(-1f, 1f)
                         },
                         onDragEnd = {
                             val threshold = size.width * 0.25f
                             val isHaptic = sharedPreferences.getBoolean("pref_haptic_feedback", true)
+                            // A volume or brightness drag that starts sideways is not a swipe
+                            if (kotlin.math.abs(totalY) > kotlin.math.abs(totalX)) totalX = 0f
                             if (totalX <= -threshold) {
                                 if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
                                 currentOnRemoveVideo(currentPost)
                                 currentOnSwipeAdvance()
                             } else if (totalX >= threshold) {
                                 if (isHaptic) hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onLike(currentPost)
+                                // The swipe only adds a like; onLike toggles
+                                if (!currentIsLiked) onLike(currentPost)
                                 currentOnSwipeAdvance()
                             }
                             totalX = 0f
@@ -671,129 +684,135 @@ Box(
                         useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setBackgroundColor(android.graphics.Color.BLACK)
-                        keepScreenOn = true
                     }
                 },
                 update = { pv ->
                     pv.player = exoPlayer
-                    pv.keepScreenOn = isPlaying && isActive
+                    pv.keepScreenOn = keepScreenOn
                 },
                 modifier = Modifier.fillMaxSize()
             )
-        }
 
-        // Left edge: brightness edge drag gesture (systemGestureExclusion prevents OS edge back gesture conflict)
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .align(Alignment.CenterStart)
-                // Inset from the edge (system back gesture lives there) and wide enough to grab
-                .padding(start = 12.dp)
-                .width(52.dp)
-                .systemGestureExclusion()
-                .edgeGestureLock { onEdgeGesture(it) }
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            showBrightnessHud = true
-                            showVolumeHud = false
-                        },
-                        onDragEnd = {
-                            persistBrightness()
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(800)
-                                showBrightnessHud = false
-                            }
-                        },
-                        onDragCancel = {
-                            persistBrightness()
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(800)
-                                showBrightnessHud = false
-                            }
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            if (activity != null) {
-                                val sensitivity = 0.003f
-                                val currentBright = if (brightnessPercentage < 0f) {
+            // The edge zones are children of the gesture surface, so taps and sideways swipes they do not use reach it
+            // Left edge: brightness edge drag gesture (systemGestureExclusion prevents OS edge back gesture conflict)
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .align(Alignment.CenterStart)
+                    // Inset from the edge (system back gesture lives there) and wide enough to grab
+                    .padding(start = 12.dp)
+                    .width(52.dp)
+                    .systemGestureExclusion()
+                    .edgeGestureLock { onEdgeGesture(it) }
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                // Start from the level in use: another page may have changed it (negative: system level)
+                                if (activity != null) brightnessPercentage = activity.window.attributes.screenBrightness
+                                showBrightnessHud = true
+                                showVolumeHud = false
+                            },
+                            onDragEnd = {
+                                persistBrightness()
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(800)
+                                    showBrightnessHud = false
+                                }
+                            },
+                            onDragCancel = {
+                                persistBrightness()
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(800)
+                                    showBrightnessHud = false
+                                }
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                if (activity != null) {
+                                    val sensitivity = 0.003f
+                                    val currentBright = if (brightnessPercentage < 0f) {
+                                        val lp = activity.window.attributes
+                                        if (lp.screenBrightness < 0f) {
+                                            Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
+                                        } else lp.screenBrightness
+                                    } else brightnessPercentage
+                                    val nextBright = (currentBright - dragAmount * sensitivity).coerceIn(0.01f, 1f)
                                     val lp = activity.window.attributes
-                                    if (lp.screenBrightness < 0f) {
-                                        Settings.System.getInt(activity.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f
-                                    } else lp.screenBrightness
-                                } else brightnessPercentage
-                                val nextBright = (currentBright - dragAmount * sensitivity).coerceIn(0.01f, 1f)
-                                val lp = activity.window.attributes
-                                lp.screenBrightness = nextBright
-                                activity.window.attributes = lp
-                                brightnessPercentage = nextBright
-                            }
+                                    lp.screenBrightness = nextBright
+                                    activity.window.attributes = lp
+                                    brightnessPercentage = nextBright
+                                }
 
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(1000)
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(1000)
+                                    showBrightnessHud = false
+                                }
+                            }
+                        )
+                    }
+            )
+
+            // Right edge: volume edge drag gesture (System Volume via AudioManager, systemGestureExclusion prevents OS gesture conflict)
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 12.dp)
+                    .width(52.dp)
+                    .systemGestureExclusion()
+                    .edgeGestureLock { onEdgeGesture(it) }
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragStart = {
+                                // Start from the level in use: the hardware keys may have changed it
+                                volumePercentage = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() /
+                                    audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                showVolumeHud = true
                                 showBrightnessHud = false
-                            }
-                        }
-                    )
-                }
-        )
+                            },
+                            onDragEnd = {
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(800)
+                                    showVolumeHud = false
+                                }
+                            },
+                            onDragCancel = {
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(800)
+                                    showVolumeHud = false
+                                }
+                            },
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+                                val sensitivity = 0.003f
+                                val baseVolume = if (volumePercentage in 0f..1f) volumePercentage else (curVol.toFloat() / maxVol)
+                                val nextVol = (baseVolume - dragAmount * sensitivity).coerceIn(0f, 1f)
+                                volumePercentage = nextVol
 
-        // Right edge: volume edge drag gesture (System Volume via AudioManager, systemGestureExclusion prevents OS gesture conflict)
-        Box(
-            modifier = Modifier
-                .fillMaxHeight()
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp)
-                .width(52.dp)
-                .systemGestureExclusion()
-                .edgeGestureLock { onEdgeGesture(it) }
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = {
-                            showVolumeHud = true
-                            showBrightnessHud = false
-                        },
-                        onDragEnd = {
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(800)
-                                showVolumeHud = false
-                            }
-                        },
-                        onDragCancel = {
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(800)
-                                showVolumeHud = false
-                            }
-                        },
-                        onVerticalDrag = { change, dragAmount ->
-                            change.consume()
-                            val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                            val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-                            val sensitivity = 0.003f
-                            val baseVolume = if (volumePercentage in 0f..1f) volumePercentage else (curVol.toFloat() / maxVol)
-                            val nextVol = (baseVolume - dragAmount * sensitivity).coerceIn(0f, 1f)
-                            volumePercentage = nextVol
+                                val targetVol = kotlin.math.round(nextVol * maxVol).toInt().coerceIn(0, maxVol)
+                                if (targetVol != curVol) {
+                                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                    // Turning a muted video down must not unmute it
+                                    if (targetVol == 0) onMuteChange(true) else if (targetVol > curVol) onMuteChange(false)
+                                }
 
-                            val targetVol = kotlin.math.round(nextVol * maxVol).toInt().coerceIn(0, maxVol)
-                            if (targetVol != curVol) {
-                                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
-                                onMuteChange(targetVol == 0)
+                                hudJob?.cancel()
+                                hudJob = coroutineScope.launch {
+                                    delay(1000)
+                                    showVolumeHud = false
+                                }
                             }
-
-                            hudJob?.cancel()
-                            hudJob = coroutineScope.launch {
-                                delay(1000)
-                                showVolumeHud = false
-                            }
-                        }
-                    )
-                }
-        )
+                        )
+                    }
+            )
+        }
 
         // Auto-track watched using active playback time, loop completion, or 30% progress
         LaunchedEffect(isActive, post.id) {
@@ -852,7 +871,7 @@ Box(
 
         // Buffering indicator
         AnimatedVisibility(
-            visible = isBuffering,
+            visible = isBuffering || (resolvingLink && exoPlayer.playerError != null),
             modifier = Modifier.align(Alignment.Center),
             enter = fadeIn(tween(150)),
             exit = fadeOut(tween(150))
@@ -891,6 +910,7 @@ Box(
                     .onKeyEvent { it.key != Key.DirectionLeft && onPlayerKey(it) }
                     .clickable(interactionSource = null, indication = com.lean.reddittube.theme.CircleRippleWithFocusRing) {
                         hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
+                        pendingAutoPlay = false
                         if (exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED) exoPlayer.pause()
                         else exoPlayer.resumePlayback()
                         resetOverlayTimer(4000L)
@@ -1123,13 +1143,15 @@ Box(
                         )
                     }
                     Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "\u2022 u/${post.author}",
-                        color = Color.LightGray,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    if (post.author.isNotBlank()) { // feed posts carry no author
+                        Text(
+                            text = "\u2022 u/${post.author}",
+                            color = Color.LightGray,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
 
@@ -1323,17 +1345,20 @@ Box(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 // Player seek slider
-                PlayerSlider(
-                    player = exoPlayer,
-                    onSeekStart = {
-                        isSeeking = true
-                        overlayJob?.cancel()
-                    },
-                    onSeekEnd = {
-                        isSeeking = false
-                        resetOverlayTimer(4000L)
-                    }
-                )
+                // A timeline runs left to right in every language, like the drag on it
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+                    PlayerSlider(
+                        player = exoPlayer,
+                        onSeekStart = {
+                            isSeeking = true
+                            overlayJob?.cancel()
+                        },
+                        onSeekEnd = {
+                            isSeeking = false
+                            resetOverlayTimer(4000L)
+                        }
+                    )
+                }
             }
         }
 
@@ -1541,16 +1566,18 @@ private fun VerticalGestureHUD(
 }
 
 private fun applyQualitySetting(player: ExoPlayer, quality: String) {
-    val maxVideoSize = when (quality) {
-        "240p" -> Pair(426, 240)
-        "360p" -> Pair(640, 360)
-        "480p" -> Pair(854, 480)
-        "720p" -> Pair(1280, 720)
-        "1080p" -> Pair(1920, 1080)
-        else -> Pair(Int.MAX_VALUE, Int.MAX_VALUE)
+    // The player checks width and height separately, so limit both to the long edge: a 720p portrait video is 720x1280.
+    // shortcut: a square video can exceed the chosen quality a little, compare the short edge if that matters
+    val longEdge = when (quality) {
+        "240p" -> 426
+        "360p" -> 640
+        "480p" -> 854
+        "720p" -> 1280
+        "1080p" -> 1920
+        else -> Int.MAX_VALUE
     }
     val parameters = player.trackSelectionParameters.buildUpon()
-        .setMaxVideoSize(maxVideoSize.first, maxVideoSize.second)
+        .setMaxVideoSize(longEdge, longEdge)
         .build()
     player.trackSelectionParameters = parameters
 }

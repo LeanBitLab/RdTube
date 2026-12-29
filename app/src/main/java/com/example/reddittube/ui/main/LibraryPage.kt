@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,6 +33,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -68,6 +72,10 @@ fun LibraryPage(
 
     val likedPosts = remember(likedIds) { viewModel.getLikedPosts() }
 
+    // One scroll position per list
+    val historyGrid = rememberLazyGridState()
+    val likedGrid = rememberLazyGridState()
+
     val currentVideoList = if (selectedSegment == LibrarySegment.LIKED) likedPosts else watchedPosts
 
     Column(
@@ -94,10 +102,12 @@ fun LibraryPage(
                 LibrarySegment.entries.forEach { segment ->
                     val isSelected = segment == selectedSegment
                     Surface(
+                        selected = isSelected,
                         onClick = { selectedSegment = segment },
                         shape = RoundedCornerShape(12.dp),
                         color = if (isSelected) Color.White else Color.Transparent,
                         modifier = Modifier.weight(1f).then(if (isSelected) Modifier.focusRequester(segmentFocus) else Modifier).focusRing(12.dp).darkRingWhenFocused(isSelected, 12.dp)
+                            .semantics { role = Role.Tab }
                     ) {
                         Row(
                             modifier = Modifier.padding(vertical = 8.dp),
@@ -106,7 +116,7 @@ fun LibraryPage(
                         ) {
                             Icon(
                                 segment.icon,
-                                contentDescription = segment.title,
+                                contentDescription = null,
                                 tint = if (isSelected) Color.Black else TextSecondary,
                                 modifier = Modifier.size(15.dp)
                             )
@@ -305,6 +315,7 @@ fun LibraryPage(
                     LazyVerticalGrid(
                         // Same cards and column count as the TV home grid; a card is a single D-pad target
                         columns = GridCells.Fixed(columns),
+                        state = if (selectedSegment == LibrarySegment.LIKED) likedGrid else historyGrid,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),

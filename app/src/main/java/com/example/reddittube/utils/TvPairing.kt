@@ -69,7 +69,7 @@ object TvPairing {
     }
 
     fun localIpv4(): String? = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
-        .filter { it.isUp && !it.isLoopback }
+        .filter { it.isUp && !it.isLoopback && !it.isPointToPoint } // point-to-point: a VPN, which the phone cannot reach
         .flatMap { it.inetAddresses.toList() }
         .firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
 

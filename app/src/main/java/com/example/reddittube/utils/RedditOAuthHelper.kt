@@ -44,7 +44,14 @@ object RedditOAuthHelper {
         return prefs.getBoolean(KEY_ENABLE_OVERRIDES, false)
     }
 
-    fun setOverridesEnabled(context: Context, enabled: Boolean) {
+    /** A login belongs to the client ID that made it: Reddit refuses its refresh token under another one. */
+    private inline fun changeClient(context: Context, change: () -> Unit) {
+        val before = getClientId(context)
+        change()
+        if (getClientId(context) != before && isLoggedIn(context)) logout(context)
+    }
+
+    fun setOverridesEnabled(context: Context, enabled: Boolean) = changeClient(context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putBoolean(KEY_ENABLE_OVERRIDES, enabled)
@@ -58,7 +65,7 @@ object RedditOAuthHelper {
         return prefs.getString(KEY_CUSTOM_CLIENT_ID, "") ?: ""
     }
 
-    fun setCustomClientId(context: Context, clientId: String) {
+    fun setCustomClientId(context: Context, clientId: String) = changeClient(context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit()
             .putString(KEY_CUSTOM_CLIENT_ID, clientId.trim())
@@ -85,6 +92,13 @@ object RedditOAuthHelper {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         return prefs.getString(KEY_CUSTOM_REDIRECT_URI, "") ?: ""
     }
+
+    /** Only links declared in the manifest come back to the app after the browser login. */
+    fun canReceiveRedirect(context: Context, redirectUri: String): Boolean =
+        Intent(Intent.ACTION_VIEW, Uri.parse(redirectUri.trim()))
+            .addCategory(Intent.CATEGORY_BROWSABLE)
+            .setPackage(context.packageName)
+            .resolveActivity(context.packageManager) != null
 
     fun setCustomRedirectUri(context: Context, redirectUri: String) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -139,7 +153,17 @@ object RedditOAuthHelper {
 
     fun getUsername(context: Context): String? {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_USERNAME, null)
+        return prefs.getString(KEY_USERNAME, null)?.takeIf { it.isNotBlank() }
+    }
+
+    /** Drops only the user's tokens: a login that is under way keeps its OAuth state. */
+    private fun endSession(prefs: android.content.SharedPreferences) {
+        prefs.edit()
+            .remove(KEY_USER_ACCESS_TOKEN)
+            .remove(KEY_USER_REFRESH_TOKEN)
+            .remove(KEY_USER_TOKEN_EXPIRES_AT)
+            .remove(KEY_USERNAME)
+            .apply()
     }
 
     fun logout(context: Context) {
@@ -206,8 +230,11 @@ object RedditOAuthHelper {
         true
     }
 
-    /** POST to Reddit's token endpoint (same headers for every grant type); null on any failure. */
-    private fun requestToken(context: Context, params: String): JSONObject? {
+    /**
+     * POST to Reddit's token endpoint (same headers for every grant type); null on any failure.
+     * [onRefused] runs when Reddit rejects the grant itself (HTTP 400), not on network or rate limit failures.
+     */
+    private fun requestToken(context: Context, params: String, onRefused: () -> Unit = {}): JSONObject? {
         val conn = URL("https://www.reddit.com/api/v1/access_token").openConnection() as HttpURLConnection
         try {
             conn.requestMethod = "POST"
@@ -221,6 +248,7 @@ object RedditOAuthHelper {
             conn.outputStream.use { it.write(params.toByteArray()) }
             if (conn.responseCode != 200) {
                 Log.e("RedditOAuth", "Token request failed with code: ${conn.responseCode}")
+                if (conn.responseCode == 400) onRefused()
                 return null
             }
             return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
@@ -300,7 +328,10 @@ object RedditOAuthHelper {
     }
 
     private fun refreshUserToken(context: Context, prefs: android.content.SharedPreferences, refreshToken: String): String? {
-        val json = requestToken(context, "grant_type=refresh_token&refresh_token=${Uri.encode(refreshToken)}") ?: return null
+        val json = requestToken(context, "grant_type=refresh_token&refresh_token=${Uri.encode(refreshToken)}", onRefused = {
+            // Access was revoked: end the session, unless a new login replaced it meanwhile
+            if (prefs.getString(KEY_USER_REFRESH_TOKEN, "") == refreshToken) endSession(prefs)
+        }) ?: return null
         val token = json.optString("access_token")
         if (token.isEmpty()) return null
         prefs.edit()
