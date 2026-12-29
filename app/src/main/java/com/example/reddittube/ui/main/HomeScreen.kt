@@ -865,8 +865,8 @@ fun VideoCard(
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = null,
-                    onClickLabel = "Play",
-                    onLongClickLabel = if (onRemoveVideo == null) null else "Hide video",
+                    onClickLabel = if (post.isImage) "View picture" else "Play",
+                    onLongClickLabel = if (onRemoveVideo == null) null else if (post.isImage) "Hide picture" else "Hide video",
                     onLongClick = if (onRemoveVideo == null) null else {
                         {
                             if (!isHiding) {
@@ -892,7 +892,7 @@ fun VideoCard(
                         .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                         .background(Color.Black)
                 ) {
-                    ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize())
+                    ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize(), isImage = post.isImage)
 
                     // Bottom-Left Overlay: Minimal Relative Date Badge
                     val dateStr = formatRelativeTime(post.createdUtc)
@@ -914,9 +914,9 @@ fun VideoCard(
                         }
                     }
 
-                    // Bottom-Right Overlays: 18+ Micro Badge & Media Indicator (GIF/VID + Duration)
+                    // Bottom-Right Overlays: 18+ Micro Badge & Media Indicator (IMG/GIF/VID + Duration)
                     val isGif = post.isGifMedia
-                    val typeLabel = if (isGif) "GIF" else "VID"
+                    val typeLabel = if (isGif) "GIF" else if (post.isImage) "IMG" else "VID"
                     val durationStr = formatDuration(post.duration)
 
                     Row(
@@ -967,8 +967,8 @@ fun VideoCard(
                         }
                     }
 
-                    // Center Play Overlay Icon
-                    Box(
+                    // Center Play Overlay Icon (a picture has nothing to play)
+                    if (!post.isImage) Box(
                         modifier = Modifier
                             .size(42.dp)
                             .align(Alignment.Center)

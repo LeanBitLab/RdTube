@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -165,7 +166,8 @@ fun ThumbnailImage(
     contentDescription: String?,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
-    fullSize: Boolean = false
+    fullSize: Boolean = false,
+    isImage: Boolean = fullSize
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val sharedPreferences = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, android.content.Context.MODE_PRIVATE) }
@@ -278,7 +280,7 @@ fun ThumbnailImage(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        Icons.Filled.PlayArrow,
+                        if (isImage) Icons.Filled.Image else Icons.Filled.PlayArrow,
                         contentDescription = null,
                         tint = Color.White.copy(alpha = 0.4f),
                         modifier = Modifier.size(32.dp)

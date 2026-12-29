@@ -495,10 +495,11 @@ internal fun TvVideoCard(post: RedditPost, onClick: () -> Unit, onHide: (() -> U
             .background(SurfaceRaised)
     ) {
         Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
-            ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize())
+            ThumbnailImage(url = post.thumbnailUrl, contentDescription = post.title, modifier = Modifier.fillMaxSize(), isImage = post.isImage)
             Row(Modifier.align(Alignment.BottomEnd).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 val badge = Modifier.background(Color.Black.copy(alpha = 0.7f), RoundedCornerShape(4.dp)).padding(horizontal = 5.dp, vertical = 1.dp)
                 if (post.over18) Text("18+", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = badge)
+                if (post.isGifMedia || post.isImage) Text(if (post.isGifMedia) "GIF" else "IMG", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = badge)
                 if (post.duration > 0) Text(formatDuration(post.duration), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = badge)
             }
         }
