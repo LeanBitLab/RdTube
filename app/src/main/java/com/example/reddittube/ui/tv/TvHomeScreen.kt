@@ -36,6 +36,8 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Settings
@@ -157,6 +159,7 @@ fun TvHomeScreen(
     // Nothing has focus when the screen opens, so the first D-pad press would do nothing
     val railFocus = remember { List(TvTab.entries.size) { FocusRequester() } }
     val pinFocus = remember(pinned) { pinned.associateWith { FocusRequester() } }
+    var pinMenu by remember { mutableStateOf<String?>(null) } // the pin whose menu is open
     var railFocused by remember { mutableStateOf(false) }
     var contentFocused by remember { mutableStateOf(false) }
     val updateAvailable by com.lean.reddittube.utils.AppUpdater.available.collectAsStateWithLifecycle()
@@ -332,8 +335,6 @@ fun TvHomeScreen(
 
         // The pin whose feed is open is highlighted instead of Explore
         val openPin = pinOfFeed.takeIf { railPage == TvTab.EXPLORE.ordinal }
-        // OK held to unpin keeps repeating on the item that gets the focus next: ignore it until it is released
-        var ignoreOk by remember { mutableStateOf(false) }
         val railWidth by animateDpAsState(if (railFocused) RAIL_EXPANDED else RAIL_COLLAPSED, label = "TvRailWidth")
         Column(
             modifier = Modifier
@@ -341,10 +342,6 @@ fun TvHomeScreen(
                 .onFocusChanged { railFocused = it.hasFocus }
                 // Coming back from the content lands on the open tab, not the nearest one
                 .focusProperties { enter = { openPin?.let { pinFocus[it] } ?: railFocus[page] } }
-                .onPreviewKeyEvent { e ->
-                    val ok = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
-                    (ok && ignoreOk).also { if (it && e.type == KeyEventType.KeyUp) ignoreOk = false }
-                }
                 .focusGroup()
                 // Many pins do not fit on the screen
                 .verticalScroll(rememberScrollState())
@@ -352,19 +349,13 @@ fun TvHomeScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
         ) {
             TvTab.entries.forEach { tab ->
-                if (tab == TvTab.SETTINGS) pinned.forEachIndexed { i, sub ->
+                if (tab == TvTab.SETTINGS) pinned.forEach { sub ->
                     key(sub) {
                         TvRailItem(
                             "r/$sub", selected = sub == openPin, expanded = railFocused,
                             // Only OK opens a pin: loading every feed the focus passes would use up Reddit's request limit
                             onFocus = {}, onSelect = { openSubreddit(sub, pinFocus.getValue(sub)) },
-                            onLongSelect = {
-                                // The pin takes the focus with it: move it to a neighbour, else to the open tab
-                                ignoreOk = true
-                                ((pinned.getOrNull(i + 1) ?: pinned.getOrNull(i - 1))?.let { pinFocus[it] } ?: railFocus[page]).requestFocus()
-                                viewModel.togglePin(sub)
-                                Toast.makeText(appContext, "Unpinned r/$sub", Toast.LENGTH_SHORT).show()
-                            },
+                            onLongSelect = { pinMenu = sub },
                             modifier = Modifier.focusRequester(pinFocus.getValue(sub))
                         ) { tint ->
                             Box(Modifier.size(28.dp).background(tint, CircleShape), Alignment.Center) {
@@ -394,6 +385,25 @@ fun TvHomeScreen(
         }
     }
 
+    pinMenu?.let { sub ->
+        val i = pinned.indexOf(sub)
+        val place = "${i + 1} of ${pinned.size}"
+        TvSideDialog({ pinMenu = null }) {
+            TvPlayerPanel(
+                // Both move rows stay at the ends of the list, so the focused row never disappears
+                items = listOfNotNull(
+                    if (pinned.size > 1) TvPanelItem(Icons.Filled.KeyboardArrowUp, "Move up", place) { viewModel.movePin(sub, -1) } else null,
+                    if (pinned.size > 1) TvPanelItem(Icons.Filled.KeyboardArrowDown, "Move down", place) { viewModel.movePin(sub, 1) } else null,
+                    TvPanelItem(Icons.Filled.PushPin, "Unpin r/$sub", closeAfter = true) {
+                        // The pin takes the focus with it: move it to a neighbour, else to the open tab
+                        ((pinned.getOrNull(i + 1) ?: pinned.getOrNull(i - 1))?.let { pinFocus[it] } ?: railFocus[page]).requestFocus()
+                        viewModel.togglePin(sub)
+                    }
+                ),
+                onClose = { pinMenu = null }
+            )
+        }
+    }
     if (showSort) {
         SortBottomSheet(
             currentSort = viewModel.currentSort,
@@ -412,7 +422,7 @@ private fun TvRailItem(
     onFocus: () -> Unit,
     onSelect: () -> Unit,
     modifier: Modifier = Modifier,
-    /** Long-press OK: unpins a subreddit. */
+    /** Long-press OK: opens the menu of a pin. */
     onLongSelect: (() -> Unit)? = null,
     icon: @Composable BoxScope.(tint: Color) -> Unit
 ) {
@@ -424,7 +434,7 @@ private fun TvRailItem(
             .onFocusChanged { if (it.isFocused) onFocus() }
             .clip(RoundedCornerShape(16.dp))
             .background(if (selected) Color.White.copy(alpha = 0.16f) else Color.Transparent)
-            .combinedClickable(onLongClickLabel = if (onLongSelect == null) null else "Unpin", onLongClick = onLongSelect, onClick = onSelect)
+            .combinedClickable(onLongClickLabel = if (onLongSelect == null) null else "Move or unpin", onLongClick = onLongSelect, onClick = onSelect)
             .semantics { contentDescription = label }
             .padding(vertical = 12.dp, horizontal = 12.dp),
         // Icon-only rail: centre the icon so the highlight has equal margins on both sides

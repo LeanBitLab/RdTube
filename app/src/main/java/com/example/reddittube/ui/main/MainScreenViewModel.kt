@@ -159,9 +159,21 @@ class MainScreenViewModel(
         val name = sub.trim()
         if (name.isEmpty()) return
         val others = _pinnedSubreddits.value.filterNot { it.equals(name, ignoreCase = true) }
-        val updated = if (others.size < _pinnedSubreddits.value.size) others else others + name
-        _pinnedSubreddits.value = updated
-        prefs.edit().putString("tv_pinned_subreddits", updated.joinToString(",")).apply()
+        savePins(if (others.size < _pinnedSubreddits.value.size) others else others + name)
+    }
+
+    /** Moves a pin [by] places; does nothing past either end. */
+    fun movePin(sub: String, by: Int) {
+        val pins = _pinnedSubreddits.value.toMutableList()
+        val from = pins.indexOf(sub)
+        if (from < 0 || from + by !in pins.indices) return
+        pins.add(from + by, pins.removeAt(from))
+        savePins(pins)
+    }
+
+    private fun savePins(pins: List<String>) {
+        _pinnedSubreddits.value = pins
+        prefs.edit().putString("tv_pinned_subreddits", pins.joinToString(",")).apply()
     }
 
     private val watchedIds = prefs.getStringSet("watched_ids", emptySet())?.toMutableSet() ?: mutableSetOf()

@@ -362,6 +362,22 @@ class MainScreenViewModelTest {
     }
 
     @Test
+    fun `movePin swaps places, stops at the ends and is saved`() = runTest(testDispatcher) {
+        val repo = FakeRepository()
+        Mockito.`when`(repo.mockPrefs.getString(Mockito.eq("tv_pinned_subreddits"), Mockito.any())).thenReturn("a,b,c")
+        val vm = MainScreenViewModel(repo, testDispatcher)
+        vm.movePin("a", -1)
+        vm.movePin("c", 1)
+        vm.movePin("gone", 1)
+        assertEquals(listOf("a", "b", "c"), vm.pinnedSubreddits.value)
+        vm.movePin("c", -1)
+        assertEquals(listOf("a", "c", "b"), vm.pinnedSubreddits.value)
+        vm.movePin("a", 1)
+        assertEquals(listOf("c", "a", "b"), vm.pinnedSubreddits.value)
+        Mockito.verify(repo.mockPrefs.edit()).putString("tv_pinned_subreddits", "c,a,b")
+    }
+
+    @Test
     fun `toggleLike orders newest first`() = runTest(testDispatcher) {
         val repo = FakeRepository()
         val viewModel = MainScreenViewModel(repo, testDispatcher)
