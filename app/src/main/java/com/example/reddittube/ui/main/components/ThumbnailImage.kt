@@ -167,7 +167,8 @@ fun ThumbnailImage(
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
     fullSize: Boolean = false,
-    isImage: Boolean = fullSize
+    isImage: Boolean = fullSize,
+    alignment: Alignment = Alignment.Center
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val sharedPreferences = remember { context.getSharedPreferences(com.lean.reddittube.utils.APP_PREFS, android.content.Context.MODE_PRIVATE) }
@@ -229,7 +230,8 @@ fun ThumbnailImage(
                         bitmap = currentBitmap.asImageBitmap(),
                     contentDescription = contentDescription,
                     modifier = Modifier.fillMaxSize(),
-                    contentScale = contentScale
+                    contentScale = contentScale,
+                    alignment = alignment
                 )
                 // Subtle dark bottom vignette for high-contrast badge text readability
                 if (!fullSize) Box(

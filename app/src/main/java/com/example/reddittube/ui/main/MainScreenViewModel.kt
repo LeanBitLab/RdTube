@@ -149,6 +149,33 @@ class MainScreenViewModel(
         refreshSubscribed(updated.sorted().joinToString("+"))
     }
 
+    /** Subreddits pinned to the TV rail, in the order they were added. */
+    private val _pinnedSubreddits = MutableStateFlow(
+        prefs.getString("tv_pinned_subreddits", null).orEmpty().split(',').filter { it.isNotEmpty() }
+    )
+    val pinnedSubreddits: StateFlow<List<String>> = _pinnedSubreddits.asStateFlow()
+
+    fun togglePin(sub: String) {
+        val name = sub.trim()
+        if (name.isEmpty()) return
+        val others = _pinnedSubreddits.value.filterNot { it.equals(name, ignoreCase = true) }
+        savePins(if (others.size < _pinnedSubreddits.value.size) others else others + name)
+    }
+
+    /** Moves a pin [by] places; does nothing past either end. */
+    fun movePin(sub: String, by: Int) {
+        val pins = _pinnedSubreddits.value.toMutableList()
+        val from = pins.indexOf(sub)
+        if (from < 0 || from + by !in pins.indices) return
+        pins.add(from + by, pins.removeAt(from))
+        savePins(pins)
+    }
+
+    private fun savePins(pins: List<String>) {
+        _pinnedSubreddits.value = pins
+        prefs.edit().putString("tv_pinned_subreddits", pins.joinToString(",")).apply()
+    }
+
     private val watchedIds = prefs.getStringSet("watched_ids", emptySet())?.toMutableSet() ?: mutableSetOf()
     private val watchedOrder: MutableList<String> = try {
         org.json.JSONArray(prefs.getString("watched_order", "[]") ?: "[]").let { arr ->

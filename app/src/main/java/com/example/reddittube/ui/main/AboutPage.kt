@@ -37,14 +37,16 @@ import com.lean.reddittube.theme.*
 import com.lean.reddittube.utils.RedditOAuthHelper
 
 private val CURRENT_VERSION_CHANGELOG = """
-• Lists stop loading at the end and recover after a failed load
-• A video can be retried after a playback error
-• Muted or paused videos no longer start by themselves
-• Lower thumbnail memory use
-• Video buffers adapt to playback stalls
-• TV: Back closes the side panels on more TVs
-• TV: Better remote focus and infinite scroll
-• Like and Hide on phone image posts
+• TV: Pin subreddits to the sidebar, hold OK on a pin to move or unpin it
+• Pictures and GIFs show in comments (GIFs as a still picture)
+• Pictures and GIFs have their own badge
+• Pauses, mute and volume stay as you left them
+• Refresh in the player loads new posts
+• Downloads finish after leaving the player
+• Failed comments can be retried
+• Home keeps its tab and scroll position after the player
+• TV: Long comments scroll with the remote
+• Better screen reader support
 """.trimIndent()
 
 private val SettingsCardBg = Color(0xFF141414)

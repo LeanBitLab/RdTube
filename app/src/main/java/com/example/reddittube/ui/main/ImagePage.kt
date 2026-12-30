@@ -11,6 +11,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
@@ -67,7 +68,9 @@ fun ImagePage(
     onBack: (() -> Unit)?,
     isSubscribed: Boolean = false,
     /** Null leaves the Subscribe row out of the TV panel. */
-    onSubscribeToggle: ((String) -> Unit)? = null
+    onSubscribeToggle: ((String) -> Unit)? = null,
+    isPinned: Boolean = false,
+    onPinToggle: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val isTv = remember { isTvMode(context) }
@@ -198,6 +201,7 @@ fun ImagePage(
                             com.lean.reddittube.ui.tv.TvPanelItem(if (isSubscribed) Icons.Default.Check else Icons.Default.Add, if (isSubscribed) "Subscribed" else "Subscribe") { toggle(post.subreddit.lowercase()) }
                         },
                         com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.Subscriptions, "Open r/${post.subreddit}", closeAfter = true) { onSubredditClick(post.subreddit) },
+                        com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.PushPin, if (isPinned) "Unpin from sidebar" else "Pin to sidebar") { onPinToggle(post.subreddit) },
                         com.lean.reddittube.ui.tv.TvPanelItem(Icons.Default.VisibilityOff, "Hide post", closeAfter = true) { onHide(post) }
                     ),
                     onClose = { showTvPanel = false }
