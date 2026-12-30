@@ -53,6 +53,16 @@ class CommentParseTest {
     }
 
     @Test
+    fun uploadedVideoLinkBecomesALabel() {
+        val link = "https://reddit.com/link/19uv9rddcgfdx/video/5jy21qx3xjai1/player"
+        val media = """{"5jy21qx3xjai1":{"status":"valid","e":"RedditVideo","x":720,"y":1280}}"""
+        assertEquals("[Video]", comment(link, media)!!.body)
+        assertEquals("before [Video] after", comment("before $link after", media)!!.body)
+        assertEquals("my dog [Video]", comment("[my dog]($link)", media)!!.body)
+        assertEquals("https://reddit.com/r/aww/comments/abc", comment("https://reddit.com/r/aww/comments/abc")!!.body)
+    }
+
+    @Test
     fun tallRowScrollsToItsEndsThenLetsFocusMove() {
         assertEquals(0, tallRowScroll(500, 900, 0, 1000, down = true)) // fits the list: focus handles it
         assertEquals(750, tallRowScroll(0, 2000, 0, 1000, down = true))

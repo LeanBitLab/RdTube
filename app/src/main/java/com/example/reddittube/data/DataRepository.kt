@@ -814,7 +814,6 @@ class DefaultDataRepository(
     }
 }
 
-/** The widest preview rendition not wider than [maxWidth] (else the smallest one, else the source), or null. */
 /** Null for an empty, deleted or removed comment. Media links in the text become [RedditComment.images]. */
 internal fun parseComment(data: JSONObject): RedditComment? {
     var body = data.optString("body", "").trim()
@@ -830,6 +829,8 @@ internal fun parseComment(data: JSONObject): RedditComment? {
             .replace(Regex("\\[([^\\]]*)\\]\\(https?://[^)\\s]*$key[^)]*\\)"), "$1") // [caption](link)
             .replace(Regex("https?://(?:preview|i)\\.redd\\.it/\\S*$key\\S*"), "")
     }
+    // Reddit sends no still picture for a video uploaded to a comment: name it instead of its long link
+    body = body.replace(captionedVideo, "$1 [Video]").replace(videoLink, "[Video]")
     return RedditComment(
         id = data.optString("id"),
         author = data.optString("author", "[deleted]"),
@@ -840,6 +841,8 @@ internal fun parseComment(data: JSONObject): RedditComment? {
     )
 }
 
+private val videoLink = Regex("https?://(?:www\\.)?reddit\\.com/link/\\w+/video/\\w+/player\\b")
+private val captionedVideo = Regex("\\[([^\\]]*)\\]\\($videoLink\\)")
 private val giphyId = Regex("giphy\\|([A-Za-z0-9]+).*")
 
 /** The widest copy up to 640 px, else the original (a GIF shows its first frame). */
@@ -858,6 +861,7 @@ private fun commentImage(id: String, media: JSONObject): CommentImage? {
     return CommentImage(url.replace("&amp;", "&"), source.optInt("x"), source.optInt("y"))
 }
 
+/** The widest preview rendition not wider than [maxWidth] (else the smallest one, else the source), or null. */
 internal fun pickPreviewUrl(preview: JSONObject?, maxWidth: Int): String? {
     val image = preview?.optJSONArray("images")?.optJSONObject(0) ?: return null
     val res = image.optJSONArray("resolutions")

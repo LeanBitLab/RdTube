@@ -323,7 +323,8 @@ private fun CommentRow(comment: RedditComment, modifier: Modifier = Modifier) {
                     contentDescription = "Picture in comment",
                     modifier = Modifier.widthIn(max = maxWidth.dp).fillMaxWidth().aspectRatio(ratio).clip(RoundedCornerShape(8.dp)),
                     contentScale = ContentScale.Fit,
-                    fullSize = true
+                    fullSize = true,
+                    alignment = Alignment.CenterStart // GIPHY sends no size, so the box can be wider than the GIF
                 )
             }
         }
